@@ -1118,18 +1118,18 @@ console.log('\n[9] 客户端：研究进展 tab 只认自己会话的工作区�
 rmSync(join(tmpdir(), 'nonexistent-cf-progress-'), { recursive: true, force: true })
 
 /* ════════════════════════════════════════════════════════════════════════
- * 9b. 客户端：**顶部只留品牌入口** + 两个 tab 的声明正确
+ * 9b. 客户端：**顶部只留品牌入口** + 三个 tab 的声明正确
  *
  * 用户 2026-10：两个页面搬进会话 Tab（研究进展 / 科V社区），**顶部只保留一个品牌入口**
  * ——「图标 + 科V社区」，且要显示在右上角「…」（更多操作）**之前**（2026-10 追加要求）。
  * 这里守住四件事：
  *   ① 顶部工具槽位里**有且只有**一条 ConvFusion 条目（品牌入口，order -1），
  *      且它**不是**研究进展（那个按会话判定，挂顶部就得引入跨会话全局状态）；
- *   ② 两个 tab 的声明：id / order / 文案，且**研究进展排在科V社区之前**（19 < 20）；
+ *   ② 三个 tab 的声明：id / order / 文案，且顺序是研究进展 19 → 科V社区 20 → GPU 21；
  *   ③ 复用与边界：顶部浮层与 tab 都用设置页那一份 CommunityTab；不缓存凭据、不写死地址；
  *   ④ 顺序契约：入口名与设置页标题是两个 key（改一个不会连带改另一个）。
  * ════════════════════════════════════════════════════════════════════════ */
-console.log('\n[9b] 客户端：顶部品牌入口（order -1，在「…」之前）+ 两个 tab 的声明与顺序')
+console.log('\n[9b] 客户端：顶部品牌入口（order -1，在「…」之前）+ 三个 tab 的声明与顺序')
 {
   const settingsSrc = readFileSync(join(PKG, 'src', 'client', 'settings.tsx'), 'utf8')
   const indexSrc = readFileSync(join(PKG, 'src', 'client', 'index.tsx'), 'utf8')
@@ -1137,7 +1137,8 @@ console.log('\n[9b] 客户端：顶部品牌入口（order -1，在「…」之�
   const panelSrc = readFileSync(join(PKG, 'src', 'client', 'community-panel.tsx'), 'utf8')
   const bundle = readFileSync(join(PKG, 'lib', 'client.js'), 'utf8')
 
-  // ① 顶部：一条品牌入口，order -1（「…」是 session-log-export，没写 order ⇒ 默认 0）
+  // ① 顶部：两个入口 —— 科V社区（-1）在左，GPU 主机（-0.5）在右，「…」是 0
+  const gpuButtonSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-button.tsx'), 'utf8')
   assert(existsSync(join(PKG, 'src', 'client', 'community-panel.tsx')), '顶部入口的实现文件在位（community-panel.tsx）')
   assert(bundle.includes('conversation.session.header.utilities'), '顶部工具槽位里挂着品牌入口')
   assert(/export const COMMUNITY_BUTTON_ORDER = -1/.test(panelSrc), '品牌入口 order = -1（紧贴「…」左侧）')
@@ -1159,20 +1160,44 @@ console.log('\n[9b] 客户端：顶部品牌入口（order -1，在「…」之�
   )
   assert(/CommunityTab send=\{fetchSettingsSend\}/.test(panelSrc), '浮层渲染设置页那一份 CommunityTab（不另写一份）')
 
-  // ② 两个 tab 的声明与顺序（顺序即用户要求的「研究进展在科V社区之前」）
+  // GPU 主机入口：显示规则与科V社区相同（任何会话可见），位置在它右边
+  assert(bundle.includes('convfusion-gpu-header'), '顶部工具槽位里挂着 GPU 主机入口')
+  assert(/export const GPU_BUTTON_ORDER = -0\.5/.test(gpuButtonSrc), 'GPU 入口 order = -0.5（-1 与 0 之间）')
+  assert(
+    /name: 'conversation\.session\.header\.utilities'[\s\S]{0,200}?id: 'convfusion-gpu-header'/.test(indexSrc),
+    '注册的是 convfusion-gpu-header（不是会话 tab）',
+  )
+  assert(/order: GPU_BUTTON_ORDER/.test(indexSrc), 'GPU 入口注册项用常量（不写死数字）')
+  assert(
+    /GpuHostsPanel/.test(gpuButtonSrc) && /fetchSettingsSend/.test(gpuButtonSrc),
+    'GPU 浮层渲染同一份 GpuHostsPanel（不另写一份）',
+  )
+  assert(bundle.includes('data-convfusion-gpu-button'), 'GPU 入口带自己的标记属性（离线可断言）')
+
+  // ② 三个 tab 的声明与顺序（顺序即用户要求的「研究进展在科V社区之前」，GPU 最后）
   assert(bundle.includes('convfusion-progress'), '注册了研究进展 tab（id = convfusion-progress）')
   assert(bundle.includes('convfusion-community'), '注册了科V社区 tab（id = convfusion-community）')
   assert(/PROGRESS_VIEW_ORDER = 19/.test(gateSrc), '研究进展 order = 19')
   assert(/COMMUNITY_VIEW_ORDER = 20/.test(gateSrc), '科V社区 order = 20')
+  assert(bundle.includes('convfusion-gpu'), '注册了 GPU 主机 tab（id = convfusion-gpu）')
+  assert(/GPU_VIEW_ORDER = 21/.test(gateSrc), 'GPU 主机 order = 21')
   const specsSrc = gateSrc.slice(gateSrc.indexOf('export function convfusionTabSpecs'))
   assert(
     specsSrc.indexOf('PROGRESS_VIEW_ID') < specsSrc.indexOf('COMMUNITY_VIEW_ID'),
     '声明顺序 = 研究进展在前（与 order 一致，谁先谁后一眼可读）',
   )
+  assert(
+    specsSrc.indexOf('COMMUNITY_VIEW_ID') < specsSrc.indexOf('GPU_VIEW_ID'),
+    '声明顺序 = GPU 主机在科V社区之后（与 order 21 一致）',
+  )
   assert(/ResearchProgressView as unknown as React\.ComponentType/.test(gateSrc), '研究进展 tab 的正文是 ResearchProgressView')
   assert(
     /CommunityView as unknown as React\.ComponentType/.test(gateSrc),
     '科V社区 tab 的正文是 CommunityView',
+  )
+  assert(
+    /GpuHostsView as unknown as React\.ComponentType/.test(gateSrc),
+    'GPU 主机 tab 的正文是 GpuHostsView',
   )
 
   // ③ 复用与静态边界
@@ -1205,8 +1230,8 @@ console.log('\n[9b] 客户端：顶部品牌入口（order -1，在「…」之�
  * `conversation.view` 的 roster 是**全局**的（所有会话共用；唯一的按会话过滤是官方硬编码的
  * trajectory + 开发者工具开关），所以"只在研究工作区显示"只能靠**随当前显示的会话注册 / 注销
  * **实现。这里用桩 ctx（录注册项）+ 桩会话服务 + 桩 fetch 求值真 bundle，钉住六件事：
- *   ① 只有宿主明确回答 research=true 才注册，而且**两个 tab 一起注册 / 一起注销**；
- *   ② id 与 order 正确（研究进展 19 → 科V社区 20；> trajectory 10 ⇒ 两个一起在最右）；
+ *   ① 只有宿主明确回答 research=true 才注册，而且**三个 tab 一起注册 / 一起注销**；
+ *   ② id 与 order 正确（研究进展 19 → 科V社区 20 → GPU 21；> trajectory 10 ⇒ 三个一起在最右）；
  *   ③ 研究进展的**文案带百分比**（面板没挂载时 tab 上也有数），且数值变化会重注册刷文案、
  *      没变化则不抖 roster；
  *   ④ 会话切换会跟着注册/注销；**再次进入已知研究会话是同步注册**（不等探针，避免闪一下对话）；
@@ -1231,7 +1256,7 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
   assert(/overflowY: 'auto'/.test(viewSrc), 'tab 正文自己是滚动容器（viewArea 没有 overflow）')
   // roster 是全局的：所以显隐只能靠注册/注销，而且判据不能是"猜一个研究工作区出来"
   assert(/conversation\.view/.test(gateSrc), '闸门注册的是 conversation.view（会话 tab 的 roster 槽位）')
-  // 冷启动回归（2026-10 实测：两个 tab 静默消失）：cordis 的 `ctx.get` 默认 strict，
+  // 冷启动回归（2026-10 实测：会话 tab 静默消失）：cordis 的 `ctx.get` 默认 strict，
   // 提供者 fiber 未 ACTIVE 时返回 undefined —— 所以必须①写成 inject 依赖，②读不到要"等"。
   assert(
     /export const inject = \[[^\]]*'sessions'/.test(indexSrc),
@@ -1458,7 +1483,7 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
 
       fake.fireServiceInject(s.service)
       await tick()
-      assertEq(fake.list().length, 2, '服务就绪 → 两个 tab 装上（这是 2026-10 那次冷启动丢 tab 的回归点）')
+      assertEq(fake.list().length, 3, '服务就绪 → 三个 tab 装上（这是 2026-10 那次冷启动丢 tab 的回归点）')
       assertEq(fake.serviceInjects.length, 0, '就绪后不再重复等')
     }
 
@@ -1473,18 +1498,25 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       answer = research(true, 0.62)
       s.select('A')
       await tick()
-      assertEq(fake.list().length, 2, '研究工作区的会话 → 一次注册**两个** tab')
+      assertEq(fake.list().length, 3, '研究工作区的会话 → 一次注册**三个** tab')
 
       const progress = byId(fake, 'convfusion-progress')
       const community = byId(fake, 'convfusion-community')
-      assert(progress !== undefined && community !== undefined, '两个 tab 都在 roster 里')
+      const gpu = byId(fake, 'convfusion-gpu')
+      assert(
+        progress !== undefined && community !== undefined && gpu !== undefined,
+        '三个 tab 都在 roster 里',
+      )
 
-      // 顺序：研究进展 19 → 科V社区 20（用户 2026-10 指定"研究进展在科V社区之前"）
+      // 顺序：研究进展 19 → 科V社区 20 → GPU 主机 21
       assertEq(progress.options.order, mod.PROGRESS_VIEW_ORDER, `研究进展 order = ${mod.PROGRESS_VIEW_ORDER}`)
       assertEq(community.options.order, mod.COMMUNITY_VIEW_ORDER, `科V社区 order = ${mod.COMMUNITY_VIEW_ORDER}`)
+      assertEq(gpu.options.order, mod.GPU_VIEW_ORDER, `GPU 主机 order = ${mod.GPU_VIEW_ORDER}`)
       assert(progress.options.order < community.options.order, '研究进展排在科V社区之前')
+      assert(community.options.order < gpu.options.order, 'GPU 主机排在科V社区之后')
       assertEq(progress.options.order, 19, '研究进展 order 字面量 = 19')
       assertEq(community.options.order, 20, '科V社区 order 字面量 = 20（> trajectory 10，一起在最右）')
+      assertEq(gpu.options.order, 21, 'GPU 主机 order 字面量 = 21')
 
       assertEq(progress.options.name, 'conversation.view', '注册进会话 tab 的 roster 槽位')
       assertEq(progress.options.locale, 'convfusion', '声明自己的 locale（tab 文案跟随语言）')
@@ -1492,18 +1524,20 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       assertEq(community.options.id, 'convfusion-community', 'id = convfusion-community')
       assertEq(progress.component, mod.ResearchProgressView, '研究进展 tab 的正文是导出的 ResearchProgressView')
       assertEq(community.component, mod.CommunityView, '科V社区 tab 的正文是导出的 CommunityView')
+      assertEq(gpu.component, mod.GpuHostsView, 'GPU 主机 tab 的正文是导出的 GpuHostsView')
 
       // 文案：研究进展**带百分比**（面板没挂载时 tab 上也有数），科V社区是固定名
       assert(progress.options.label().startsWith('progress.tab.label'), '研究进展 tab 文案走 progress.tab.label')
       assert(progress.options.label().includes('percent=62%'), '研究进展 tab 文案里带上了百分比（62%）')
       assertEq(community.options.label(), 'community.entry.label', '科V社区 tab 文案取 community.entry.label')
+      assertEq(gpu.options.label(), 'gpu.name', 'GPU 主机 tab 文案取 gpu.name')
 
-      assertEq(calls.length, 1, '一次会话切换只问一次宿主（两个 tab 共用同一次判定）')
+      assertEq(calls.length, 1, '一次会话切换只问一次宿主（三个 tab 共用同一次判定）')
       assertEq(calls[0].url, '/dsh-convfusion/progress/workspace', '问的是宿主 progress/workspace')
       assertEq(calls[0].payload.sessionId, 'A', '带上被显示会话的 id（判定按会话，不靠猜）')
     }
 
-    /* ── ③ 会话切换：B 非研究 → 两个一起注销；切回 A（缓存命中）→ **同步**注册 ── */
+    /* ── ③ 会话切换：B 非研究 → 三个一起注销；切回 A（缓存命中）→ **同步**注册 ── */
     {
       const s = createSessions(['A', 'B'])
       const fake = newCtx(s.service)
@@ -1513,18 +1547,18 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       answer = research(true)
       s.select('A')
       await tick()
-      assertEq(fake.list().length, 2, 'A（研究）→ 两个 tab 一起注册')
+      assertEq(fake.list().length, 3, 'A（研究）→ 三个 tab 一起注册')
 
       calls.length = 0
       answer = research(false)
       s.select('B')
       await tick()
-      assertEq(fake.list().length, 0, 'B（非研究）→ 两个一起注销')
+      assertEq(fake.list().length, 0, 'B（非研究）→ 三个一起注销')
       assertEq(calls.length, 1, 'B 也判一次（每个会话各自判定）')
 
       calls.length = 0
       s.select('A')
-      assertEq(fake.list().length, 2, '切回 A：已知研究 → **同步**注册（不等探针，不闪对话）')
+      assertEq(fake.list().length, 3, '切回 A：已知研究 → **同步**注册（不等探针，不闪对话）')
       assertEq(calls.length, 0, '缓存命中时不再调用宿主')
 
       // 没有会话被显示（例如归档了当前会话）→ 注销
@@ -1544,14 +1578,14 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       answer = research(true)
       s.select('A')
       await tick()
-      assertEq(fake.list().length, 2, 'A（研究）→ 两个 tab 一起注册')
+      assertEq(fake.list().length, 3, 'A（研究）→ 三个 tab 一起注册')
 
       calls.length = 0
       answer = research(false)
       visibility.fireVisible()
       await tick()
       assertEq(calls.length, 1, '窗口重新可见 → 忽略缓存重问一次（工作区可能刚被改动）')
-      assertEq(fake.list().length, 0, '工作区不再是研究工作区 → 两个一起注销')
+      assertEq(fake.list().length, 0, '工作区不再是研究工作区 → 三个一起注销')
     }
 
     /* ── ⑤ 百分比变了 → 重注册一次，让 roster 重读 label（tab 文案跟着变）── */
@@ -1571,7 +1605,7 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       answer = research(true, 0.71)
       visibility.fireVisible()
       await tick()
-      assertEq(fake.list().length, 2, '百分比变化后仍然是两个 tab（重注册，不是消失）')
+      assertEq(fake.list().length, 3, '百分比变化后仍然是三个 tab（重注册，不是消失）')
       assertEq(calls.length, 1, '重判一次（百分比的新值只能从宿主拿）')
       const label = byId(fake, 'convfusion-progress').options.label()
       assert(label.includes('percent=71%'), 'tab 文案跟到新值（71%）')
@@ -1608,7 +1642,7 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       await tick()
       const first = byId(fake, 'convfusion-progress')
       const firstCommunity = byId(fake, 'convfusion-community')
-      assertEq(fake.list().length, 2, '（前提）A 是研究工作区 → 两个 tab 在')
+      assertEq(fake.list().length, 3, '（前提）A 是研究工作区 → 两个 tab 在')
 
       // ① 答案没变：整次重判结束后，注册项还是**同一个对象**
       calls.length = 0
@@ -1621,11 +1655,11 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       // ② 百分比变了：探针**在飞的时候**不许先摘（旧写法在这一步就卸载了正文）
       answer = research(true, 0.71)
       visibility.fireVisible()
-      assertEq(fake.list().length, 2, '探针未回来前仍在注册（不闪空、不卸载）')
+      assertEq(fake.list().length, 3, '探针未回来前仍在注册（不闪空、不卸载）')
       await tick()
       assert(byId(fake, 'convfusion-progress') !== first, '百分比变了 → 重注册一次（文案要跟）')
       assert(byId(fake, 'convfusion-progress').options.label().includes('percent=71%'), '新文案生效')
-      assertEq(fake.list().length, 2, '重注册期间也始终是两个 tab')
+      assertEq(fake.list().length, 3, '重注册期间也始终是三个 tab')
     }
 
     /* ── ⑤c 弹窗开着 → 重判整体跳过（不为了一个百分比重建正文）──────────── */
@@ -1695,7 +1729,7 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
       answer = { ok: true, value: { protocol: PROTO.HOST_PROTOCOL, research: true, report: null } }
       s.select('A')
       await tick()
-      assertEq(fake.list().length, 2, 'research=true 就算没有报告也注册（会话确实是研究工作区）')
+      assertEq(fake.list().length, 3, 'research=true 就算没有报告也注册（会话确实是研究工作区）')
       assertEq(
         byId(fake, 'convfusion-progress').options.label(),
         'progress.name',
@@ -1720,13 +1754,15 @@ console.log('\n[9c] 客户端：两个会话 Tab（研究进展 19 / 科V社区 
     assertEq(mod.percentText(undefined), undefined, '没有值 → undefined（tab 文案退回名字）')
     assertEq(mod.percentText(Number.NaN), undefined, 'NaN → undefined（不编一个数）')
 
-    // 两个 tab 的声明（顺序即 order）：直接调纯函数核对一遍
+    // 三个 tab 的声明（顺序即 order）：直接调纯函数核对一遍
     const specs = mod.convfusionTabSpecs((key, params) => (params ? `${key} ${JSON.stringify(params)}` : key))
-    assertEq(specs.length, 2, 'convfusionTabSpecs 声明两个 tab')
+    assertEq(specs.length, 3, 'convfusionTabSpecs 声明三个 tab')
     assertEq(specs[0].id, 'convfusion-progress', '声明顺序：第一个是研究进展')
     assertEq(specs[1].id, 'convfusion-community', '声明顺序：第二个是科V社区')
+    assertEq(specs[2].id, 'convfusion-gpu', '声明顺序：第三个是 GPU 主机')
     assertEq(specs[0].order, 19, '研究进展 order = 19')
     assertEq(specs[1].order, 20, '科V社区 order = 20')
+    assertEq(specs[2].order, 21, 'GPU 主机 order = 21')
   } finally {
     globalThis.fetch = originals.fetch
     if (originals.document === undefined) delete globalThis.document

@@ -12,6 +12,7 @@
  *   ├─ open-in-app         order -10
  *   ├─ schedule-catalog    order  -5
  *   ├─ 本文件               order  -1   ← 图标 + 科V社区（品牌入口）
+ *   ├─ gpu-button           order -0.5  ← GPU 主机（紧贴它右侧）
  *   └─ session-log-download order  0   ← 「…」（更多操作）
  * ```
  *

@@ -70,8 +70,8 @@ assert(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-client-locale'), 'packag
 assert(/export const inject = \[[^\]]*'locale'[^\]]*\]/.test(index), '浏览器插件硬依赖 locale 服务')
 assert(/ctx\.locale\.register\(CONVFUSION_LOCALE_NS, dictionaries\)/.test(index), '字典注册到独立 namespace')
 assert(
-  (slotSources.match(/locale: CONVFUSION_LOCALE_NS/g) ?? []).length === 3,
-  '设置页、顶部品牌入口与（两个）会话 Tab 的注册项都声明 Slot locale',
+  (slotSources.match(/locale: CONVFUSION_LOCALE_NS/g) ?? []).length === 4,
+  '设置页、两个顶部入口（科V社区 / GPU 主机）与会话 Tab 的注册项都声明 Slot locale',
 )
 assert(!/navigator\.language|localStorage/.test(index), '没有自建浏览器语言状态')
 
@@ -120,8 +120,8 @@ client.apply(ctx)
 assert(registeredNamespace === 'convfusion', 'apply() 实际注册 convfusion namespace')
 assert(registeredDictionaries?.zh && registeredDictionaries?.en, 'apply() 实际注册中英字典')
 assert(
-  registrations.length === 2,
-  'apply() 直接注册的是设置页 + 顶部品牌入口（两个会话 Tab 是条件注册：桩 ctx 没有会话服务 → 不注册，见 verify-progress [9c]）',
+  registrations.length === 3,
+  'apply() 直接注册的是设置页 + 两个顶部入口（科V社区 / GPU 主机；会话 Tab 是条件注册：桩 ctx 没有会话服务 → 不注册，见 verify-progress [9c]）',
 )
 assert(registrations.every((entry) => entry.locale === 'convfusion'), '直接注册的 Slot 绑定 convfusion locale')
 
@@ -134,6 +134,10 @@ for (const rel of [
   // 顶部品牌入口的浮层（2026-10 恢复）：与其它界面文件同一条纪律
   'src/client/community-panel.tsx',
   'src/client/convfusion-tab.ts',
+  // GPU 主机的三个入口（2026-12）：与其它界面文件同一条纪律
+  'src/client/gpu-panel.tsx',
+  'src/client/gpu-view.tsx',
+  'src/client/gpu-button.tsx',
 ]) {
   const source = readFileSync(join(ROOT, rel), 'utf8')
   const sf = ts.createSourceFile(rel, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)

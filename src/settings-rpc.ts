@@ -85,6 +85,7 @@ import {
   serverSlotOf,
   serverAddressKey,
 } from './config.js'
+import { gpuWorkspaceAccess, type GpuAction } from './gpu.js'
 import { HOST_PROTOCOL, HOST_PROTOCOL_FIELD } from './protocol.js'
 import type { SkillCustomizationStore } from './research/skill-customization.js'
 import type { PaidBriefStore } from './research/paid-briefs.js'
@@ -195,6 +196,19 @@ import {
 } from './research/published-store.js'
 import type { WorkspaceProgress } from './research/progress.js'
 import { findTectonic, tectonicVersion, TECTONIC_ENV } from './research/latex-compile.js'
+
+/**
+ * 四个 GPU 端点 → `gpuWorkspaceAccess` 的动作名。
+ *
+ * 单列一张表（而不是散在 switch 里）：端点名是**浏览器契约**，动作名是**域逻辑**，
+ * 两者对不上时只需要改这里一处。
+ */
+const GPU_ENDPOINT_ACTIONS: Record<string, GpuAction> = {
+  'gpu/workspaces': 'list',
+  'gpu/workspace-request': 'request',
+  'gpu/workspace-connection': 'connection',
+  'gpu/workspace-activity': 'activity',
+}
 
 /**
  * 设置面的 HTTP 路由前缀（客户端必须用同一个）。
@@ -2041,6 +2055,34 @@ export function createSettingsRpcHandler(
         case 'account/state':
           // 不联网：服务器挂了也要能打开设置页（因此也没有余额）
           return { ok: true, value: buildAccountState(deps.getConfig(), env(), null) }
+
+        /*
+         * ── GPU 主机（账号已分配的算力）──────────────────────────────────
+         *
+         * 四个端点共用 `src/gpu.ts` 的一份实现。**为什么必须由宿主做**：私钥、ssh-config、
+         * known_hosts 都在本机文件系统上；浏览器与模型只该拿到"摘要"与"可执行命令"。
+         *
+         * 契约（客户端 `gpu-panel.tsx` 只用这四个）：
+         *   gpu/workspaces            {}           → GpuWorkspaceSummary[]
+         *   gpu/workspace-request     { hostId }   → { requested: true }（幂等）
+         *   gpu/workspace-connection  { hostId }   → GpuConnection（含 sshArgv）
+         *   gpu/workspace-activity    { hostId }   → { status: busy|idle|unknown }
+         *
+         * 错误码的界面语义：`not-configured` = 未登录；`gpu-hosts-unavailable` = 服务器太旧；
+         * 其余由界面按"这次动作失败"处理（不猜原因，直接显示宿主给的中文）。
+         */
+        case 'gpu/workspaces':
+        case 'gpu/workspace-request':
+        case 'gpu/workspace-connection':
+        case 'gpu/workspace-activity': {
+          const action = GPU_ENDPOINT_ACTIONS[endpoint]
+          const hostId = typeof p.hostId === 'string' && p.hostId.trim() ? p.hostId.trim() : undefined
+          if (action !== 'list' && hostId === undefined) return fail('bad-request', '缺少 GPU 主机 id。')
+          const result = await gpuWorkspaceAccess(deps.getConfig(), env(), netOptions() ?? {}, action, hostId)
+          return result.ok
+            ? { ok: true, value: result.value }
+            : fail(result.error.code, result.error.message)
+        }
 
         case 'account/probe': {
           /*

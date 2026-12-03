@@ -1,8 +1,8 @@
 /**
- * ConvFusion 2.0 — 两个会话 Tab 的**闸门**（按会话条件注册 / 注销）
+ * ConvFusion 2.0 — 三个会话 Tab 的**闸门**（按会话条件注册 / 注销）
  *
  * ```text
- * 对话 | 轨迹 | 研究进展（19） | 科V社区（20）
+ * 对话 | 轨迹 | 研究进展（19） | 科V社区（20） | GPU 主机（21）
  *                └─ 只在研究工作区出现，一起注册 / 一起注销
  * ```
  *
@@ -68,6 +68,7 @@ import { fetchSettingsSend } from './settings.js'
 import { PROGRESS_REFRESH_MS, ResearchProgressView, readProgressValue } from './progress-panel.js'
 import { isOtherModalOpen } from './modal-state.js'
 import { CommunityView } from './community-view.js'
+import { GpuHostsView } from './gpu-view.js'
 
 /* ════════════════════════════════════════════════════════════════════════
  * 契约（镜像，不 import DSH 客户端包：见 ./index.tsx 文件头第 2 条）
@@ -87,8 +88,24 @@ export const PROGRESS_VIEW_ORDER = 19
 /** 「科V社区」tab 的 id。 */
 export const COMMUNITY_VIEW_ID = 'convfusion-community'
 
-/** 「科V社区」的排序键（20，紧接研究进展之后 ⇒ 两个 ConvFusion tab 一起在最右）。 */
+/** 「科V社区」的排序键（20，紧接研究进展之后）。 */
 export const COMMUNITY_VIEW_ORDER = 20
+
+/** 「GPU 主机」tab 的 id。 */
+export const GPU_VIEW_ID = 'convfusion-gpu'
+
+/**
+ * 「GPU 主机」的排序键（21）—— 三个 ConvFusion tab 依次排在官方两个之后：
+ *
+ * ```text
+ * 对话(0) | 轨迹(10) | 研究进展(19) | 科V社区(20) | GPU 主机(21)
+ * ```
+ *
+ * ⚠️ 与另外两个 tab **同进同退**（同一个 `show()` 循环注册）：台账里要么三条都在、
+ * 要么都不在。GPU 是账号级资源，但入口跟着"研究工作区"走 —— 与 codex 把 GPU 放在
+ * 工作台 tab 里的取舍一致（用户 2026-12 拍板）。
+ */
+export const GPU_VIEW_ORDER = 21
 
 /** 我们占用的槽位 key（两个 tab 都在这一槽位里）。 */
 export const CONVFUSION_VIEW_SLOT = 'conversation.view'
@@ -235,7 +252,7 @@ async function defaultProbe(sessionId: string): Promise<GateAnswer> {
 }
 
 /**
- * 两个 tab 的声明（顺序即 `order`：研究进展 19 → 科V社区 20）。
+ * 三个 tab 的声明（顺序即 `order`：研究进展 19 → 科V社区 20 → GPU 主机 21）。
  *
  * @param t - 绑定到 convfusion namespace 的翻译函数。
  */
@@ -253,6 +270,12 @@ export function convfusionTabSpecs(t: Translate): readonly ConvFusionTabSpec[] {
       order: COMMUNITY_VIEW_ORDER,
       label: () => t('community.entry.label'),
       component: CommunityView as unknown as React.ComponentType<unknown>,
+    },
+    {
+      id: GPU_VIEW_ID,
+      order: GPU_VIEW_ORDER,
+      label: () => t('gpu.name'),
+      component: GpuHostsView as unknown as React.ComponentType<unknown>,
     },
   ]
 }

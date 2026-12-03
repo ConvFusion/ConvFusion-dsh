@@ -28,6 +28,7 @@
  * 401 换 Key、403 找管理员、429 等一会儿、网络错误重试。把它们一律压成
  * "登录失败"会让人无从下手，所以每个错误都带一个 `code`，由界面翻成中文动作。
  */
+import type { AssignedGpuHost, GpuActivity } from './client/gpu-host-types.js';
 import type { SideSyncCheck } from './research/sync-watermarks.js';
 /** 服务器 API 前缀（`ConvFusion-server/app/core/config.py` 的 `API_PREFIX`）。 */
 export declare const SERVER_API_PREFIX = "/api/v1";
@@ -1275,4 +1276,26 @@ export declare function fetchProposals(base: string, apiKey: string, options?: S
 export declare function fetchAcceptProposal(base: string, apiKey: string, proposalId: string, intentKey: string, options?: ServerRequestOptions): Promise<MentorshipContract>;
 /** 拒绝指导提案（收到提案的一方：方向 A 是学生，方向 B 是导师）。 */
 export declare function fetchRejectProposal(base: string, apiKey: string, proposalId: string, options?: ServerRequestOptions): Promise<MentorshipProposal>;
+/**
+ * 已分配的 GPU 主机（含共享状态）。
+ *
+ * @throws {ServerError} `bad-response` —— 任一台主机的连接信息不合法（整份列表不返回半真数据）
+ */
+export declare function fetchAssignedGpuHosts(base: string, apiKey: string, options?: ServerRequestOptions): Promise<AssignedGpuHost[]>;
+/**
+ * 申请 Docker 实验环境：**只上传公钥**（服务器随后交给 GPU 主机去放置）。
+ *
+ * 响应体不解析：申请是否成功以状态码为准；实验环境要等管理员开通，
+ * 这里再从响应里读一份"刚建好"的环境没有意义（也避免"服务器更新了、解析失败"这种假失败）。
+ *
+ * @throws {ServerError} `invalid-key` / `unreachable` / `bad-response` / …
+ */
+export declare function requestGpuWorkspace(base: string, apiKey: string, hostId: string, publicKey: string, options?: ServerRequestOptions): Promise<void>;
+/**
+ * 查这台主机当前有没有 GPU 任务在跑。
+ *
+ * **任何失败都回 `unknown`**：占用是"启动前的一次观察"，查不到就说查不到；
+ * 抛异常会让调用方把"没查成"误当成"空闲"（撞到别人的任务）或"繁忙"（白等）。
+ */
+export declare function fetchGpuActivity(base: string, apiKey: string, hostId: string, options?: ServerRequestOptions): Promise<GpuActivity>;
 //# sourceMappingURL=server-client.d.ts.map

@@ -27,8 +27,11 @@ import { loadSettingsState } from './settings.js';
 import { applyNavIcon, installNavIcon } from './nav-icon.js';
 import { COMMUNITY_BUTTON_ORDER, ConvFusionComButton } from './community-panel.js';
 import { CommunityView } from './community-view.js';
-import { COMMUNITY_VIEW_ID, COMMUNITY_VIEW_ORDER, CONVFUSION_VIEW_SLOT, PROGRESS_VIEW_ID, PROGRESS_VIEW_ORDER, convfusionTabSpecs, currentMainSessionId, installConvFusionTabs, percentText } from './convfusion-tab.js';
+import { COMMUNITY_VIEW_ID, COMMUNITY_VIEW_ORDER, CONVFUSION_VIEW_SLOT, GPU_VIEW_ID, GPU_VIEW_ORDER, PROGRESS_VIEW_ID, PROGRESS_VIEW_ORDER, convfusionTabSpecs, currentMainSessionId, installConvFusionTabs, percentText } from './convfusion-tab.js';
 import { ResearchProgressPanel, ResearchProgressView, readProgressValue, shortenPath } from './progress-panel.js';
+import { GpuHostsPanel } from './gpu-panel.js';
+import { GpuHostsView } from './gpu-view.js';
+import { GPU_BUTTON_ORDER, ConvFusionGpuButton } from './gpu-button.js';
 /** 供离线测试直接调用（bundle 的 `apply`/`inject` 之外再导出这些）。 */
 export { loadSettingsState, applyNavIcon, installNavIcon, logoUrl };
 export { preferredCategory, preferredSection, preferredSkill } from './settings.js';
@@ -78,6 +81,14 @@ export { COMMUNITY_BUTTON_ORDER, ConvFusionComButton };
 /** 两个会话 Tab 的正文（面板本体单独导出：离线验证直接渲染它，不必穿透整页容器）。 */
 export { ResearchProgressPanel };
 export { ResearchProgressView };
+/**
+ * GPU 主机面板 / 会话 Tab 正文 / 顶部入口 + 纯逻辑（离线自检直接渲染/求值）。
+ * 三个入口渲染的是**同一份** `GpuHostsPanel`。
+ */
+export { GpuHostsPanel };
+export { GpuHostsView };
+export { GPU_BUTTON_ORDER, ConvFusionGpuButton };
+export { canUseHost, gpuSpecText, networkReady } from './gpu-panel.js';
 export { CommunityView };
 /**
  * 「整合提示词」的构建（**纯函数**）：离线自检直接调它断言模板与占位符，
@@ -85,7 +96,7 @@ export { CommunityView };
  */
 export { syncCommandLine } from './sync-command.js';
 /** 闸门（按会话条件注册 / 注销）与它的常量。 */
-export { COMMUNITY_VIEW_ID, COMMUNITY_VIEW_ORDER, CONVFUSION_VIEW_SLOT, PROGRESS_VIEW_ID, PROGRESS_VIEW_ORDER, convfusionTabSpecs, currentMainSessionId, installConvFusionTabs, percentText, };
+export { COMMUNITY_VIEW_ID, COMMUNITY_VIEW_ORDER, CONVFUSION_VIEW_SLOT, GPU_VIEW_ID, GPU_VIEW_ORDER, PROGRESS_VIEW_ID, PROGRESS_VIEW_ORDER, convfusionTabSpecs, currentMainSessionId, installConvFusionTabs, percentText, };
 interface ScopeSnapshot {
     status: 'loading' | 'ready' | 'unavailable';
     value: {

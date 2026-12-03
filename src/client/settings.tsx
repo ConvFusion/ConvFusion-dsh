@@ -41,6 +41,8 @@
 
 import { enterModal, exitModal, isOtherModalOpen } from './modal-state.js'
 import { ModalBoundary } from './modal-boundary.js'
+import { copyText } from './clipboard.js'
+import { GpuHostsPanel } from './gpu-panel.js'
 import React from 'react'
 import { ConvFusionMark } from './icon.js'
 import { Markdown } from './markdown-view.js'
@@ -311,7 +313,7 @@ interface HostDependency {
 }
 
 /** 设置页的三个 Tab。 */
-type SettingsTab = 'local' | 'community' | 'retrieval'
+type SettingsTab = 'local' | 'community' | 'gpu' | 'retrieval'
 
 /* ════════════════════════════════════════════════════════════════════════
  * 自动选中的优先级（纯函数，可离线验证）
@@ -1289,6 +1291,10 @@ export function ConvFusionProjectSettings({
         <TabButton active={tab === 'community'} onClick={() => setTab('community')}>
           ◈ {t('settings.tab.community')}
         </TabButton>
+        {/* 第 3 个 Tab：GPU 主机（用户 2026-12 指定：在系统设置之前） */}
+        <TabButton active={tab === 'gpu'} onClick={() => setTab('gpu')}>
+          ▣ {t('gpu.name')}
+        </TabButton>
         <TabButton active={tab === 'retrieval'} onClick={() => setTab('retrieval')}>
           ⚙ {t('settings.tab.system')}
           {state && (!state.retrieval.configured || state.dependencies?.tectonic.available === false) ? (
@@ -1354,7 +1360,16 @@ export function ConvFusionProjectSettings({
         <CommunityTab send={send} initial={state?.account ?? null} t={t} />
       ) : null}
 
-      {/* ── Tab 3：系统设置（OpenAlex 凭据 + 本地依赖检查）──────────── */}
+      {/* ── Tab 3：GPU 主机（与会话 Tab / 顶部入口同一份面板）──────────── */}
+      {tab === 'gpu' ? (
+        <div style={S.card}>
+          <div style={S.cardBody}>
+            <GpuHostsPanel send={send} t={t} hideTitle />
+          </div>
+        </div>
+      ) : null}
+
+      {/* ── Tab 4：系统设置（OpenAlex 凭据 + 本地依赖检查）──────────── */}
       {tab === 'retrieval' ? (
         <SystemTab
           configured={state?.retrieval.configured ?? false}
@@ -2821,40 +2836,12 @@ function formatBytes(bytes: number): string {
 }
 
 /**
- * 复制文本到剪贴板。
+ * 复制文本到剪贴板（实现见 `./clipboard.js`，此处 re-export 保持原有 import 路径不变）。
  *
- * ⚠️ 两条路都要有：`navigator.clipboard` 需要**安全上下文**（回环地址算，所以 DSH Web
- * 正常可用），拿不到时退到 `execCommand('copy')` 那套老办法。
- * 无论哪条路失败都**只返回 false、不抛** —— 复制失败不该让界面崩，也不该打断下载。
+ * 抽出去的原因：GPU 主机面板也要复制文本，而设置页要渲染 GPU 面板 ——
+ * 若面板反过来从本文件取 `copyText`，就会形成 settings → gpu-panel → settings 的循环。
  */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    const clipboard = (globalThis as { navigator?: { clipboard?: { writeText?(t: string): Promise<void> } } })
-      .navigator?.clipboard
-    if (clipboard?.writeText) {
-      await clipboard.writeText(text)
-      return true
-    }
-  } catch {
-    /* 落到下面的兜底 */
-  }
-  try {
-    const doc = (globalThis as { document?: Document }).document
-    if (!doc?.body) return false
-    const area = doc.createElement('textarea')
-    area.value = text
-    area.setAttribute('readonly', '')
-    area.style.position = 'fixed'
-    area.style.opacity = '0'
-    doc.body.appendChild(area)
-    area.select()
-    const okText = typeof doc.execCommand === 'function' ? doc.execCommand('copy') : false
-    doc.body.removeChild(area)
-    return Boolean(okText)
-  } catch {
-    return false
-  }
-}
+export { copyText }
 
 /**
  * 发布确认对话框。

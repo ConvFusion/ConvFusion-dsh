@@ -38,6 +38,7 @@
  * 详见 `src/settings-rpc.ts` 文件头与 `scripts/probe-settings-rpc-route.mjs`。
  * 路由带 Harness 的信任/鉴权栅栏，等价于 RPC 渠道的安全级别。
  */
+import { copyText } from './clipboard.js';
 import { type Translate } from './i18n/index.js';
 import { type PriceGuideLike, type PriceOption } from './price-guide.js';
 import { type UploadTreeNode } from './upload-tree.js';
@@ -644,13 +645,12 @@ type HostSyncCheck = {
     reason: 'uploaded' | 'deleted' | null;
 } | null;
 /**
- * 复制文本到剪贴板。
+ * 复制文本到剪贴板（实现见 `./clipboard.js`，此处 re-export 保持原有 import 路径不变）。
  *
- * ⚠️ 两条路都要有：`navigator.clipboard` 需要**安全上下文**（回环地址算，所以 DSH Web
- * 正常可用），拿不到时退到 `execCommand('copy')` 那套老办法。
- * 无论哪条路失败都**只返回 false、不抛** —— 复制失败不该让界面崩，也不该打断下载。
+ * 抽出去的原因：GPU 主机面板也要复制文本，而设置页要渲染 GPU 面板 ——
+ * 若面板反过来从本文件取 `copyText`，就会形成 settings → gpu-panel → settings 的循环。
  */
-export declare function copyText(text: string): Promise<boolean>;
+export { copyText };
 export declare function CategoryFileTreeView({ t, nodes, prefix, open, categoryId, selection, maxFileBytes, onToggleFiles, onToggleOpen, }: {
     t: Translate;
     nodes: readonly UploadTreeNode[];

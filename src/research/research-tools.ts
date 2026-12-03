@@ -178,6 +178,7 @@ import {
   createDecisionAssistant,
 } from './decision-assist.js'
 import type { Config } from '../config.js'
+import { gpuWorkspaceAccess } from '../gpu.js'
 import type { ServerRequestOptions } from '../server-client.js'
 import { researchWorkName } from './work-name.js'
 import {
@@ -221,10 +222,19 @@ export const ACTION_CONSTRUCTION_TOOL = 'research_action_construction'
 export const DIAGRAM_TOOL = 'research_diagram'
 export const SCHEMATIC_TOOL = 'research_schematic'
 export const IR_TOOL = 'research_ir'
+export const GPU_TOOL = 'research_gpu_hosts'
 
 /** 把错误对象转成工具返回值（不抛异常，让模型看到原因并纠正）。 */
 function fail(error: string, extra: Record<string, unknown> = {}): Record<string, JsonValue> {
   return losslessJson({ ok: false, error, ...extra }) as unknown as Record<string, JsonValue>
+}
+
+/** GPU 主机依赖（缺省 = 该宿主未接线，工具恒报"不可用"）。 */
+export interface GpuToolDeps {
+  /** 每次调用现取：用户在设置里换了账号 / 服务器后立刻生效。 */
+  getConfig: () => Partial<Config>
+  env?: NodeJS.ProcessEnv
+  net?: ServerRequestOptions
 }
 
 /** 决策辅助依赖（缺省 = 该宿主未接线，工具恒返回 `skipped/disabled`）。 */
@@ -260,6 +270,7 @@ export function defineResearchTools(
   literatureDeps?: LiteratureDeps,
   downloadDeps?: PaperDownloadDeps,
   decisionDeps?: DecisionAssistDeps,
+  gpuDeps?: GpuToolDeps,
 ): ToolDefinition[] {
   /**
    * 决策辅助的**进程内**实例：缓存与在途合并都挂在它身上，所以必须只造一次。
@@ -3684,6 +3695,156 @@ export function defineResearchTools(
     },
   })
 
+  /* ── GPU 主机（账号已分配的算力）────────────────────────────────────── */
+  const gpuTool = defineTool({
+    name: GPU_TOOL,
+    description:
+      'List the GPU hosts assigned to the signed-in ConvFusion.com account, check current GPU usage, ' +
+      'or prepare a pinned SSH connection. The host prepares the SSH config/key on this machine and ' +
+      'never connects or transfers files itself.\n' +
+      'Actions:\n' +
+      '- `list` (default): assigned hosts with GPU model/count, Tailscale share status ' +
+      '(`networkAccess`), Docker workspace status (`workspaceStatus`) and whether this device holds ' +
+      'the registered key (`localIdentity`). No keys or credentials are returned.\n' +
+      '- `connection`: for a host with `workspaceStatus: "ready"`, `localIdentity: true` and ' +
+      '`networkAccess` existing/accepted, returns `ssh_argv` (use it verbatim with the native shell, ' +
+      'host key verification pinned) and `remote_workspace` (the container experiment directory).\n' +
+      '- `activity`: point-in-time GPU usage (`busy` / `idle` / `unknown`).\n' +
+      'Before launching any GPU workload, call `activity` with the chosen host id. If it reports ' +
+      '`busy`, say another workload is using the host and ask the user before launching (running ' +
+      'concurrently in your own container is allowed). `unknown` means usage could not be verified — ' +
+      'say so instead of assuming idle. `idle` is a point-in-time observation.\n' +
+      'Execution discipline: keep host key verification enabled; upload only files authorized for ' +
+      'remote execution; run a small GPU check before a long training run; retain the exact ' +
+      'environment, logs and results; stop only processes that belong to the current experiment. ' +
+      'If setup is pending or the local key is missing, direct the user to the GPU tab.',
+    parameters: {
+      action: {
+        type: 'string',
+        description: 'One of: list (default) | connection | activity.',
+        enum: ['list', 'connection', 'activity'],
+      },
+      host_id: {
+        type: 'string',
+        description: 'For `connection` / `activity`: the host id returned by `list`.',
+      },
+    },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => {
+        const v = value as {
+          ok?: boolean
+          error?: string
+          code?: string
+          hosts?: Array<{
+            id: string
+            name: string
+            gpuModel: string | null
+            gpuCount: number | null
+            networkAccess: string
+            workspaceStatus: string
+            localIdentity: boolean
+          }>
+          host_name?: string
+          remote_workspace?: string
+          ssh_argv?: string[]
+          status?: string
+        }
+        if (v.ok === false) {
+          return [{ type: 'text' as const, text: `GPU host request failed: ${v.error ?? 'unknown error'}${v.code ? ` (${v.code})` : ''}` }]
+        }
+        if (v.hosts) {
+          if (v.hosts.length === 0) return [{ type: 'text' as const, text: 'No GPU hosts are assigned to this account.' }]
+          const rows = v.hosts.map((h) => {
+            const spec = h.gpuModel ?? (h.gpuCount === null ? 'GPU' : `${h.gpuCount} GPU`)
+            return `${h.name} (${spec}) — tailscale ${h.networkAccess}, workspace ${h.workspaceStatus}, local key ${h.localIdentity ? 'present' : 'missing'} [${h.id}]`
+          })
+          return [{ type: 'text' as const, text: rows.join('\n') }]
+        }
+        if (v.ssh_argv) {
+          return [{ type: 'text' as const, text: `${v.host_name ?? 'GPU host'}: ${v.ssh_argv.join(' ')}\nRemote workspace: ${v.remote_workspace ?? '/workspace'}` }]
+        }
+        return [{ type: 'text' as const, text: `GPU status: ${v.status ?? 'unknown'} (point-in-time)` }]
+      },
+    },
+    isConcurrencySafe: () => true,
+    async execute(args) {
+      const a = args as Record<string, unknown>
+      const action = String(a.action ?? 'list')
+      if (action !== 'list' && action !== 'connection' && action !== 'activity') {
+        return fail('unknown GPU action; use list, connection or activity.')
+      }
+      const hostId = typeof a.host_id === 'string' ? a.host_id : undefined
+      if (action !== 'list' && !hostId) return fail('host_id is required for connection and activity.')
+      if (!gpuDeps) return fail('GPU host access is not available on this host.')
+      const result = await gpuWorkspaceAccess(
+        gpuDeps.getConfig(),
+        gpuDeps.env ?? process.env,
+        gpuDeps.net ?? {},
+        action,
+        hostId,
+      )
+      if (!result.ok) return fail(result.error.message, { code: result.error.code })
+      if (action === 'list') {
+        const hosts = (result.value as Array<Record<string, unknown>>).map((h) => ({
+          id: h.id,
+          name: h.name,
+          gpuModel: h.gpuModel ?? null,
+          gpuCount: h.gpuCount ?? null,
+          networkAccess: h.networkAccess,
+          workspaceStatus: h.workspaceStatus,
+          localIdentity: h.localIdentity === true,
+        }))
+        return losslessJson({ ok: true, hosts }) as unknown as Record<string, JsonValue>
+      }
+      if (action === 'activity') {
+        const status = (result.value as { status: string }).status
+        return losslessJson({
+          ok: true,
+          status,
+          note:
+            status === 'busy'
+              ? 'Another workload is using this host. Tell the user and wait for their decision before launching.'
+              : status === 'idle'
+                ? 'Point-in-time observation; it does not guarantee the host stays free.'
+                : 'Usage could not be verified. Say so instead of assuming idle.',
+        }) as unknown as Record<string, JsonValue>
+      }
+      const connection = result.value as {
+        hostId: string
+        hostName: string
+        alias: string
+        configPath: string
+        remoteWorkspace: string
+        sshArgv: readonly string[]
+        command: string
+      }
+      return losslessJson({
+        ok: true,
+        host_id: connection.hostId,
+        host_name: connection.hostName,
+        alias: connection.alias,
+        config_path: connection.configPath,
+        remote_workspace: connection.remoteWorkspace,
+        ssh_argv: [...connection.sshArgv],
+        command: connection.command,
+        note:
+          'The SSH config pins the host key and disables agent forwarding; use ssh_argv verbatim. ' +
+          'The connection is prepared, not opened — start it from the native shell.',
+      }) as unknown as Record<string, JsonValue>
+    },
+    presentCall: (args) => ({
+      card: 'generic',
+      title:
+        args.action === 'connection'
+          ? 'GPU connection'
+          : args.action === 'activity'
+            ? 'GPU usage'
+            : 'GPU hosts',
+      kind: 'search',
+    }),
+  })
+
   return [
     projectTool as ToolDefinition,
     evidenceTool as ToolDefinition,
@@ -3701,6 +3862,7 @@ export function defineResearchTools(
     diagramTool as ToolDefinition,
     schematicTool as ToolDefinition,
     irTool as ToolDefinition,
+    gpuTool as ToolDefinition,
   ]
 }
 

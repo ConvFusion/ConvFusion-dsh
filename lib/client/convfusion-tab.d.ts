@@ -1,8 +1,8 @@
 /**
- * ConvFusion 2.0 — 两个会话 Tab 的**闸门**（按会话条件注册 / 注销）
+ * ConvFusion 2.0 — 三个会话 Tab 的**闸门**（按会话条件注册 / 注销）
  *
  * ```text
- * 对话 | 轨迹 | 研究进展（19） | 科V社区（20）
+ * 对话 | 轨迹 | 研究进展（19） | 科V社区（20） | GPU 主机（21）
  *                └─ 只在研究工作区出现，一起注册 / 一起注销
  * ```
  *
@@ -73,8 +73,22 @@ export declare const PROGRESS_VIEW_ID = "convfusion-progress";
 export declare const PROGRESS_VIEW_ORDER = 19;
 /** 「科V社区」tab 的 id。 */
 export declare const COMMUNITY_VIEW_ID = "convfusion-community";
-/** 「科V社区」的排序键（20，紧接研究进展之后 ⇒ 两个 ConvFusion tab 一起在最右）。 */
+/** 「科V社区」的排序键（20，紧接研究进展之后）。 */
 export declare const COMMUNITY_VIEW_ORDER = 20;
+/** 「GPU 主机」tab 的 id。 */
+export declare const GPU_VIEW_ID = "convfusion-gpu";
+/**
+ * 「GPU 主机」的排序键（21）—— 三个 ConvFusion tab 依次排在官方两个之后：
+ *
+ * ```text
+ * 对话(0) | 轨迹(10) | 研究进展(19) | 科V社区(20) | GPU 主机(21)
+ * ```
+ *
+ * ⚠️ 与另外两个 tab **同进同退**（同一个 `show()` 循环注册）：台账里要么三条都在、
+ * 要么都不在。GPU 是账号级资源，但入口跟着"研究工作区"走 —— 与 codex 把 GPU 放在
+ * 工作台 tab 里的取舍一致（用户 2026-12 拍板）。
+ */
+export declare const GPU_VIEW_ORDER = 21;
 /** 我们占用的槽位 key（两个 tab 都在这一槽位里）。 */
 export declare const CONVFUSION_VIEW_SLOT = "conversation.view";
 /** 一行会话摘要里我们**只用**这两个字段（其余字段不镜像，避免跟着上游漂）。 */
@@ -160,7 +174,7 @@ export interface ConvFusionGateOptions {
 /** 百分比文本（与 `./progress-panel.js` 里的 `pct()` 同一个口径：四舍五入到整数）。 */
 export declare function percentText(overall: number | undefined): string | undefined;
 /**
- * 两个 tab 的声明（顺序即 `order`：研究进展 19 → 科V社区 20）。
+ * 三个 tab 的声明（顺序即 `order`：研究进展 19 → 科V社区 20 → GPU 主机 21）。
  *
  * @param t - 绑定到 convfusion namespace 的翻译函数。
  */

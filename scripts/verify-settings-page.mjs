@@ -332,7 +332,15 @@ console.log('\n[1e] 三个 Tab：本地研究方法 / ConvFusion.com / 系统设
     .replace(/\/\/.*$/gm, '')
 
   assert(/useState<SettingsTab>\('local'\)/.test(src), '默认停在「本地设置」')
-  assert(/type SettingsTab = 'local' \| 'community' \| 'retrieval'/.test(src), 'Tab 键就是那三个')
+  assert(
+    /type SettingsTab = 'local' \| 'community' \| 'gpu' \| 'retrieval'/.test(src),
+    'Tab 键就是那四个（本地 / ConvFusion.com / GPU 主机 / 系统设置）',
+  )
+  assert(
+    src.indexOf("setTab('community')") < src.indexOf("setTab('gpu')") &&
+      src.indexOf("setTab('gpu')") < src.indexOf("setTab('retrieval')"),
+    'Tab 顺序：GPU 主机在系统设置之前（用户 2026-12 指定）',
+  )
 
   // ── 排版规范：JSX 文本里不能出现字面 Markdown（会原样显示星号）──
   const starLines = visible.split('\n').filter((l) => l.includes('**') && !l.includes('const '))
@@ -3583,8 +3591,8 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
     assert(/priceChanged/.test(rpcSrc), '复用项目时按需改价（PUT asking_fee）')
     const protoSrc = readFileSync(join(PKG, 'src', 'protocol.ts'), 'utf8')
     assert(
-      /export const HOST_PROTOCOL = 34/.test(protoSrc),
-      '协议升到 34（34 存储购买 + 后台上传任务；33 截断二次确认展开；32 决策辅助开关）',
+      /export const HOST_PROTOCOL = 35/.test(protoSrc),
+      '协议升到 35（35 GPU 资源连接；34 存储购买 + 后台上传任务；33 截断二次确认展开）',
     )
   }
 }

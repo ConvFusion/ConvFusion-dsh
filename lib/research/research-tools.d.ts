@@ -52,6 +52,14 @@ export declare const ACTION_CONSTRUCTION_TOOL = "research_action_construction";
 export declare const DIAGRAM_TOOL = "research_diagram";
 export declare const SCHEMATIC_TOOL = "research_schematic";
 export declare const IR_TOOL = "research_ir";
+export declare const GPU_TOOL = "research_gpu_hosts";
+/** GPU 主机依赖（缺省 = 该宿主未接线，工具恒报"不可用"）。 */
+export interface GpuToolDeps {
+    /** 每次调用现取：用户在设置里换了账号 / 服务器后立刻生效。 */
+    getConfig: () => Partial<Config>;
+    env?: NodeJS.ProcessEnv;
+    net?: ServerRequestOptions;
+}
 /** 决策辅助依赖（缺省 = 该宿主未接线，工具恒返回 `skipped/disabled`）。 */
 export interface DecisionAssistDeps {
     /** 每次调用现取（用户在设置页关掉开关后立刻生效）。 */
@@ -73,7 +81,7 @@ export interface DecisionAssistDeps {
  */
 export declare function defineResearchTools(resolveWorkspace: (agent?: {
     id?: unknown;
-} | null) => string, literatureDeps?: LiteratureDeps, downloadDeps?: PaperDownloadDeps, decisionDeps?: DecisionAssistDeps): ToolDefinition[];
+} | null) => string, literatureDeps?: LiteratureDeps, downloadDeps?: PaperDownloadDeps, decisionDeps?: DecisionAssistDeps, gpuDeps?: GpuToolDeps): ToolDefinition[];
 /**
  * 从 Markdown 参考文献列表解析 `\bibitem` 条目。
  *

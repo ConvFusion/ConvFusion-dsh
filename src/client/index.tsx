@@ -33,6 +33,8 @@ import {
   COMMUNITY_VIEW_ID,
   COMMUNITY_VIEW_ORDER,
   CONVFUSION_VIEW_SLOT,
+  GPU_VIEW_ID,
+  GPU_VIEW_ORDER,
   PROGRESS_VIEW_ID,
   PROGRESS_VIEW_ORDER,
   convfusionTabSpecs,
@@ -46,6 +48,9 @@ import {
   readProgressValue,
   shortenPath,
 } from './progress-panel.js'
+import { GpuHostsPanel } from './gpu-panel.js'
+import { GpuHostsView } from './gpu-view.js'
+import { GPU_BUTTON_ORDER, ConvFusionGpuButton } from './gpu-button.js'
 
 /** 供离线测试直接调用（bundle 的 `apply`/`inject` 之外再导出这些）。 */
 export { loadSettingsState, applyNavIcon, installNavIcon, logoUrl }
@@ -100,6 +105,14 @@ export { COMMUNITY_BUTTON_ORDER, ConvFusionComButton }
 /** 两个会话 Tab 的正文（面板本体单独导出：离线验证直接渲染它，不必穿透整页容器）。 */
 export { ResearchProgressPanel }
 export { ResearchProgressView }
+/**
+ * GPU 主机面板 / 会话 Tab 正文 / 顶部入口 + 纯逻辑（离线自检直接渲染/求值）。
+ * 三个入口渲染的是**同一份** `GpuHostsPanel`。
+ */
+export { GpuHostsPanel }
+export { GpuHostsView }
+export { GPU_BUTTON_ORDER, ConvFusionGpuButton }
+export { canUseHost, gpuSpecText, networkReady } from './gpu-panel.js'
 export { CommunityView }
 /**
  * 「整合提示词」的构建（**纯函数**）：离线自检直接调它断言模板与占位符，
@@ -111,6 +124,8 @@ export {
   COMMUNITY_VIEW_ID,
   COMMUNITY_VIEW_ORDER,
   CONVFUSION_VIEW_SLOT,
+  GPU_VIEW_ID,
+  GPU_VIEW_ORDER,
   PROGRESS_VIEW_ID,
   PROGRESS_VIEW_ORDER,
   convfusionTabSpecs,
@@ -258,7 +273,7 @@ export function apply(ctx: ClientContext): void {
   // schedule-catalog -5）在更左边，「…」（session-log-export）**没写 order** ⇒ 取默认 0。
   // 所以我们取 -1，正好落在「…」左侧。改数字前先读 `./community-panel.js` 的文件头。
   //
-  // 与两个会话 Tab 的区别：它**不按工作区判定**（账号 / 研究网络在任何会话都可能要用），
+  // 与三个会话 Tab 的区别：它**不按工作区判定**（账号 / 研究网络在任何会话都可能要用），
   // 因此不经过 `installConvFusionTabs` 那套闸门，直接注册一条。
   ctx.slots.inject('conversation.session.header.utilities', () =>
     ctx.slots.register(
@@ -272,13 +287,30 @@ export function apply(ctx: ClientContext): void {
     ),
   )
 
-  // ── 两个会话 Tab（研究进展 19 → 科V社区 20；**只在研究工作区出现**）────────
+  // ── 顶部「GPU 主机」入口（order -0.5：科V社区右侧、「…」左侧）──────────────
+  //
+  // 显示规则与「科V社区」**相同**：任何会话都可见（不按工作区判定）。
+  // 排序必须落在 (-1, 0) 之间 —— DSH 的槽位排序是 `(a.order ?? 0) - (b.order ?? 0)`，
+  // 小数合法；改成 0 会跑到「…」右侧。见 `./gpu-button.js` 文件头。
+  ctx.slots.inject('conversation.session.header.utilities', () =>
+    ctx.slots.register(
+      {
+        name: 'conversation.session.header.utilities',
+        id: 'convfusion-gpu-header',
+        order: GPU_BUTTON_ORDER,
+        locale: CONVFUSION_LOCALE_NS,
+      },
+      ConvFusionGpuButton as unknown as React.ComponentType<unknown>,
+    ),
+  )
+
+  // ── 三个会话 Tab（研究进展 19 → 科V社区 20 → GPU 21；**只在研究工作区出现**）──
   // 为什么要一整套闸门：`conversation.view` 的 roster 是**全局**的（所有会话共用，
   // 唯一的按会话过滤是官方硬编码的 trajectory + 开发者工具开关），所以"只在研究工作区
   // 显示"只能靠**随当前显示的会话注册 / 注销**实现。判据用宿主 `progress/workspace`
   // 的 `research`（主机按会话自己的 cwd 判定）；tab 文案里的百分比也取自同一次探针，
   // 因此面板没挂载时 tab 上也有数。会话服务缺失（老宿主）→ 一条都不注册：宁可不显示，也不猜。
-  // ⚠️ 顶部**只留品牌入口**（科V社区）：研究进展仍在 tab 上（它按会话的工作区判定，
+  // ⚠️ 顶部只留品牌入口（科V社区 + GPU 主机）：研究进展仍在 tab 上（它按会话的工作区判定，
   // 挂在顶部就得引入跨会话全局状态，那是 v0.5.2 的故障根因）。
   // `sessions` 走 inject 依赖（见上面的说明），闸门内部仍会"读不到就等服务"再兜一层。
   installConvFusionTabs(ctx, { t })

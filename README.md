@@ -7,10 +7,10 @@
 <p align="center"><strong>专为 DeepSeek Harness 打造的科研操作系统插件</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.7.3-4a43ea" alt="Version 0.7.3">
+  <img src="https://img.shields.io/badge/version-v0.8.0-4a43ea" alt="Version 0.8.0">
   <img src="https://img.shields.io/badge/DeepSeek_Harness-plugin-4a43ea" alt="DeepSeek Harness Plugin">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT License"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.7.3-6b7280" alt="版本记录"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.8.0-6b7280" alt="版本记录"></a>
 </p>
 
 <p align="center">
@@ -33,6 +33,7 @@ ConvFusion 是专为 DeepSeek Harness 打造的科研操作系统插件，为 AI
 - **计划管理系统**：自然语言驱动的研究计划生命周期管理，支持草稿、评审、执行状态流转
 - **论文演化支持**：论文作为持续演化实体，支持修订提案、缺口分析、版本管理
 - **多类型成果输出**：统一管理学术论文、专利、技术报告、演示文稿等多种研究产出
+- **GPU 资源连接**：账号在 ConvFusion.com 被分配的 GPU 主机直接出现在会话 Tab「GPU 主机」里——主机与 Tailscale 共享状态、Docker 实验环境申请、一条 pin 了主机公钥的 SSH 连接命令；Agent 通过 `research_gpu_hosts` 发现主机、启动前查占用（busy 先问人）、只按宿主生成的 SSH 配置连接，私钥与 API Key 从不进入浏览器或对话
 - **原生 UI 集成**：提供可视化设置页面，支持技能个性化定制
 
 ## 🚀 安装
@@ -135,6 +136,23 @@ ConvFusion.com 采用**邀请制**，账号没有口令 —— 凭据是一份 A
 | 完整研究状态 | 需与作者建立导师关系 | 本轮尚未接入 |
 
 简报的重试使用**同一个请求标识**，因此因余额不足失败后充值再试**不会重复扣费**。
+
+### GPU 实验环境（可选）
+
+账号被分配 GPU 主机后，研究工作区的会话 Tab 条会多出 **GPU 主机**（`研究进展 | 科V社区 | GPU 主机`）：
+
+1. 看得到**每台主机的状态**：GPU 型号 / 数量、Tailscale 共享到哪一步、Docker 实验环境开没开；
+2. 【申请 Docker 实验环境】在本机生成 ed25519 密钥，**只把公钥**交给服务器（服务器再交给主机）；
+   入口有三处（同一份面板）：**会话 Tab**「GPU 主机」、【设置】-【ConvFusion】的第 3 个 Tab
+   （在系统设置之前）、以及右上角 `科V社区` 右侧的入口。
+3. 开通后【让 DSH 使用这台主机】给出示例提示词（可一键填进对话），
+   【SSH 手动连接】给出可直接执行的命令 —— 配置写在本机 `~/.convfusion/gpu-ssh/`，
+   `known_hosts` 用服务器给的主机公钥做 pin，禁用全局 known_hosts 与 agent 转发。
+4. 复制 SSH 命令时路径只在必要时加引号，复制结果没有多余字符。
+5. Agent 侧是 `research_gpu_hosts`（list / connection / activity）：实验前先查占用，
+   `busy` 时先告诉你并等你决定（可以并发跑在自己的容器里），`unknown` 时如实说"查不到"。
+
+远端实验目录固定为容器里的 `/workspace`；**私钥、API Key 都不经过浏览器与对话**。
 
 ### 环境配置（开发 / 生产）
 

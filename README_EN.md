@@ -7,10 +7,10 @@
 <p align="center"><strong>A research operating system plugin built for DeepSeek Harness</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.7.3-4a43ea" alt="Version 0.7.3">
+  <img src="https://img.shields.io/badge/version-v0.8.0-4a43ea" alt="Version 0.8.0">
   <img src="https://img.shields.io/badge/DeepSeek_Harness-plugin-4a43ea" alt="DeepSeek Harness Plugin">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT License"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.7.3-6b7280" alt="Changelog"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.8.0-6b7280" alt="Changelog"></a>
 </p>
 
 <p align="center">
@@ -33,6 +33,7 @@ ConvFusion is a research operating system plugin built for DeepSeek Harness. It 
 - **Plan management system**: Natural-language-driven research plan lifecycle management with draft, review, and execution state transitions
 - **Paper evolution support**: Treats papers as continuously evolving entities, with revision proposals, gap analysis, and version management
 - **Multiple output types**: Unified management of academic papers, patents, technical reports, presentations, and other research outputs
+- **GPU resource connection**: GPU hosts assigned to your ConvFusion.com account appear in the **GPU hosts** conversation tab — host and Tailscale share status, Docker workspace requests, and one SSH connection command with the host key pinned; the agent uses `research_gpu_hosts` to find hosts, check usage before launching (asks you when `busy`), and connect only through the host-generated SSH config. Private keys and API keys never reach the browser or the conversation
 - **Native UI integration**: Provides a visual settings page with personalized skill customization
 
 ## 🚀 Installation
@@ -149,6 +150,27 @@ follows the server's progressive disclosure and offers two levels:
 
 A brief retry reuses the **same request identifier**, so a retry after topping up tokens is
 never charged twice.
+
+### GPU workspaces (optional)
+
+Once your account is assigned GPU hosts, research workspaces gain a **GPU hosts** tab
+(`Progress | Community | GPU hosts`):
+
+1. See each host's **status**: GPU model/count, how far the Tailscale share got, and whether the Docker workspace is provisioned.
+2. **Request Docker workspace** generates an ed25519 key on this machine and sends **only the public key** to the server.
+   The panel is reachable in three places (same implementation): the **GPU hosts** conversation tab,
+   the third tab under **Settings → ConvFusion** (before system settings), and the entry to the right
+   of the **Community** header button.
+3. When provisioned, **Use this host with DSH** offers an example prompt (fill it into the chat with one click), and
+   **Manual SSH connection** gives a ready-to-run command — the config lives in `~/.convfusion/gpu-ssh/`,
+   `known_hosts` pins the host key reported by the server, and global known_hosts and agent forwarding are disabled.
+4. The copied SSH command quotes the config path only when needed, so nothing extra is pasted.
+5. On the agent side, `research_gpu_hosts` (list / connection / activity) checks usage before an experiment,
+   tells you when the host is `busy` and waits for your decision (running concurrently in your own container is allowed),
+   and says so honestly when usage is `unknown`.
+
+The remote experiment directory is the container's `/workspace`; **private keys and API keys never pass through
+the browser or the conversation**.
 
 ### Environment configuration (development / production)
 

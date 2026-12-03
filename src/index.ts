@@ -468,6 +468,13 @@ export function apply(ctx: Context, liveConfig: Partial<LiveConfig> = {}): void 
         getConfig: currentConfig,
         net: { fetchImpl: globalThis.fetch as unknown as import('./server-client.js').FetchLike },
       },
+      // GPU 主机：与设置页四个 `gpu/*` 端点**同一份**宿主实现（本机密钥 / ssh-config 都在
+      // `src/gpu.ts` 里落盘）。工具只拿到摘要与可执行命令，从不接触私钥明文。
+      {
+        getConfig: currentConfig,
+        env: process.env,
+        net: { fetchImpl: globalThis.fetch as unknown as import('./server-client.js').FetchLike },
+      },
     ).map((tool) => ctx.tools.register(tool))
     return () => {
       for (const d of disposers) {
