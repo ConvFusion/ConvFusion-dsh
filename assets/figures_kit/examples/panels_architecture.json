@@ -1,0 +1,167 @@
+{
+  "name": "panels_architecture",
+  "size": [
+    7.16,
+    3.5
+  ],
+  "margin": [
+    0.1,
+    0.06,
+    0.1,
+    0.1
+  ],
+  "columnWidthPt": 516,
+  "style": {
+    "preset": "soft"
+  },
+  "panels": [
+    {
+      "label": "(a)",
+      "width": 1.75,
+      "cols": [
+        0.5
+      ],
+      "rows": [
+        0.1,
+        0.32,
+        0.54,
+        0.76
+      ],
+      "note": "One query returns one group's ground truth;\nthe proxy costs no query at all.",
+      "nodes": [
+        {
+          "id": "pool",
+          "col": 1,
+          "row": 1,
+          "label": "Unlabelled pool"
+        },
+        {
+          "id": "public",
+          "col": 1,
+          "row": 2,
+          "label": "Public statistics"
+        },
+        {
+          "id": "query",
+          "col": 1,
+          "row": 3,
+          "label": "Charged queries"
+        },
+        {
+          "id": "given",
+          "col": 1,
+          "row": 4,
+          "label": "Ground-truth areas",
+          "role": "accent"
+        }
+      ],
+      "edges": [
+        {
+          "from": "pool",
+          "to": "public",
+          "route": "v"
+        },
+        {
+          "from": "public",
+          "to": "query",
+          "route": "v"
+        },
+        {
+          "from": "query",
+          "to": "given",
+          "route": "v"
+        }
+      ]
+    },
+    {
+      "label": "(b)",
+      "width": 4.55,
+      "cols": [
+        0.25,
+        0.75
+      ],
+      "rows": [
+        0.1,
+        0.3,
+        0.62,
+        0.82
+      ],
+      "note": "Proxy top-1 regret 0.000 vs. best 80-label policy 0.105.",
+      "nodes": [
+        {
+          "id": "models",
+          "row": 1,
+          "x": 2.275,
+          "label": "Frozen models"
+        },
+        {
+          "id": "proxy",
+          "col": 1,
+          "row": 2,
+          "label": "Prediction-only proxy",
+          "icon": "database"
+        },
+        {
+          "id": "oracle",
+          "col": 2,
+          "row": 2,
+          "label": "Charged query",
+          "icon": "document"
+        },
+        {
+          "id": "estimate",
+          "row": 3,
+          "x": 2.275,
+          "label": "Pooled IoU estimate",
+          "role": "accent"
+        },
+        {
+          "id": "selected",
+          "row": 4,
+          "x": 2.275,
+          "label": "Selected model",
+          "icon": "check"
+        }
+      ],
+      "edges": [
+        {
+          "from": "models",
+          "to": [
+            "proxy",
+            "oracle"
+          ],
+          "route": "bus"
+        },
+        {
+          "from": [
+            "proxy",
+            "oracle"
+          ],
+          "to": "estimate",
+          "route": "bus"
+        },
+        {
+          "from": "estimate",
+          "to": "selected",
+          "route": "v"
+        }
+      ],
+      "annotations": [
+        {
+          "text": "zero labels",
+          "at": "proxy",
+          "side": "below",
+          "pt": 7.8,
+          "dx": -0.45
+        },
+        {
+          "text": "budget B",
+          "at": "oracle",
+          "side": "below",
+          "pt": 7.8,
+          "dx": 0.45
+        }
+      ]
+    }
+  ]
+}

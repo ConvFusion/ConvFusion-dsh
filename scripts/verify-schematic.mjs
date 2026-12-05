@@ -46,6 +46,7 @@ console.log('\n[1] 随包发行的绘图资产')
 const script = S.findSchematicScript()
 ok('render_schematic.py 可定位', Boolean(script), script ?? 'not found')
 ok('figures_kit.py 在内联目录', existsSync(join(ROOT, 'assets', 'figures_kit', 'figures_kit.py')))
+ok('node_icons.py 在内联目录', existsSync(join(ROOT, 'assets', 'figures_kit', 'node_icons.py')))
 ok('脚本路径相对包根', S.SCHEMATIC_SCRIPT === join('assets', 'figures_kit', 'render_schematic.py'), S.SCHEMATIC_SCRIPT)
 
 if (!script) {
@@ -152,8 +153,11 @@ const tool = tools.find((t) => t.name === 'research_schematic')
 ok('工具已登记', Boolean(tool))
 const props = tool?.parameters?.properties ?? {}
 ok('参数含 nodes/edges/lanes/name', Boolean(props.nodes && props.edges && props.lanes && props.name), JSON.stringify(Object.keys(props)))
+ok('参数含 panels/annotations/style（v0.8.1）', Boolean(props.panels && props.annotations && props.style), JSON.stringify(Object.keys(props)))
 ok('有明确的使用边界说明', String(tool?.description ?? '').includes('research_diagram'))
 ok('输出可渲染', typeof tool?.output?.render === 'function')
+ok('只有 panels 也算合法输入（v0.8.1）', S.schematicPayloadError({ panels: [{ label: '(a)', nodes: [] }] }) === null)
+ok('nodes 与 panels 都缺时报错', typeof S.schematicPayloadError({}) === 'string')
 
 
 /* ── [8] 泳道与车道感知走线 ───────────────────────────────────── */
@@ -276,6 +280,140 @@ if (existsSync(exPath)) {
   ok('样板 spec 可渲染且过车道校验', rEx.ok === true && rEx.stats?.lanes === 2,
     rEx.error ?? JSON.stringify(rEx.stats ?? {}))
 }
+
+/* ── [9] soft 预设（v0.8.1）──────────────────────────────────────
+ * 用户 2026-12-04 指出：旧的 schematic「只是简单线框图」，参照 H-Mem+ 的
+ * fig1_hmem_architecture_panels.pdf 升级。soft 成为默认，wire 保留旧观感；
+ * 预设名拼错必须报错，不能静默退回某种样式。
+ */
+console.log('\n[9] soft 预设与旧样式兼容')
+const rSoft = S.renderSchematic({ spec: { ...specBase, name: 'verify_soft', outDir: out } })
+ok('默认预设为 soft', rSoft.preset === 'soft', String(rSoft.preset ?? ''))
+ok('soft 单栏可读（描述 ≥7pt）', rSoft.legible === true, JSON.stringify(rSoft.effectiveNodePt ?? null))
+const rWire = S.renderSchematic({
+  spec: { ...specBase, name: 'verify_wire', outDir: out, style: { preset: 'wire' } },
+})
+ok('wire 预设仍可渲染（旧图兼容）', rWire.ok === true && rWire.preset === 'wire', rWire.error ?? '')
+ok('wire 与 soft 字形不同（wire 描述字号更小）',
+  (rWire.effectiveNodePt?.[1] ?? 0) < (rSoft.effectiveNodePt?.[1] ?? 0),
+  `${rWire.effectiveNodePt} vs ${rSoft.effectiveNodePt}`)
+const badPreset = S.renderSchematic({
+  spec: { ...specBase, name: 'bad_preset', outDir: out, style: { preset: 'nope' } },
+})
+ok('未知预设被拒（不静默退回）', badPreset.ok === false, String(badPreset.error ?? '').slice(0, 70))
+
+/* ── [10] 分栏 panels（v0.8.1）──────────────────────────────────
+ * 参考图的 (a)(b) 两栏：每栏自己的 nodes/edges，栏间分隔线 + 子图号。
+ * 跨栏连边必须被拒 —— 分栏之间没有共同的坐标系语义。
+ */
+console.log('\n[10] 分栏（panels）')
+const exPanels = join(ROOT, 'assets', 'figures_kit', 'examples', 'panels_architecture.json')
+ok('分栏样板随包发行', existsSync(exPanels), exPanels)
+if (existsSync(exPanels)) {
+  const rp = S.renderSchematic({ spec: { ...JSON.parse(readFileSync(exPanels, 'utf8')), outDir: out } })
+  ok('样板渲染成功（2 栏 / 分支+汇合 / 图标 / 注释）',
+    rp.ok === true && rp.stats?.panels === 2 && (rp.stats?.icons ?? 0) >= 2 && rp.stats?.annotations === 2,
+    rp.error ?? JSON.stringify(rp.stats ?? {}))
+  ok('样板全宽可读', rp.legible === true, JSON.stringify(rp.effectiveNodePt ?? null))
+}
+const panelSpec = {
+  name: 'verify_panels', outDir: out, size: [7.16, 3.0], style: { preset: 'soft' },
+  panels: [
+    {
+      label: '(a)', width: 2.1,
+      nodes: [
+        { id: 'a1', col: 1, row: 1, label: 'First' },
+        { id: 'a2', col: 1, row: 2, label: 'Second', role: 'accent' },
+      ],
+      edges: [{ from: 'a1', to: 'a2', route: 'v' }],
+    },
+    {
+      label: '(b)', width: 4.3,
+      nodes: [
+        { id: 'b1', col: 1, row: 1, label: 'Left' },
+        { id: 'b2', col: 2, row: 2, label: 'Right' },
+      ],
+      edges: [{ from: 'b1', to: 'b2', route: 'v' }],
+    },
+  ],
+}
+const rPan = S.renderSchematic({ spec: panelSpec })
+ok('两栏渲染成功且登记面板数', rPan.ok === true && rPan.stats?.panels === 2,
+  rPan.error ?? JSON.stringify(rPan.stats ?? {}))
+const crossPanel = S.renderSchematic({
+  spec: {
+    ...panelSpec, name: 'bad_panel_cross',
+    panels: panelSpec.panels.map((p, i) => (i === 1 ? { ...p, edges: [{ from: 'a1', to: 'b1' }] } : p)),
+  },
+})
+ok('跨面板连边被拒', crossPanel.ok === false, String(crossPanel.error ?? '').slice(0, 80))
+ok('跨面板报错说明了原因', /跨面板|分栏/.test(String(crossPanel.error ?? '')),
+  String(crossPanel.error ?? '').slice(-80))
+
+/* ── [11] 总线 bus（v0.8.1）────────────────────────────────────
+ * 参考图最显眼的画法：一条主干 + 直角折线 + 只在线头进框处画箭头。
+ * 多对多没有意义，必须拒绝；单点两端也不是 bus。
+ */
+console.log('\n[11] 分支 / 汇合（route: bus）')
+const busSpec = {
+  name: 'verify_bus', outDir: out, size: [7.2, 2.8], style: { preset: 'soft' },
+  cols: [0.12, 0.45, 0.85], rows: [0.22, 0.5, 0.78], columnWidthPt: 516,
+  nodes: [
+    { id: 'src', col: 1, row: 2, label: 'Source' },
+    { id: 't1', col: 2, row: 1, label: 'Target A' },
+    { id: 't2', col: 2, row: 3, label: 'Target B' },
+    { id: 'join', col: 3, row: 2, label: 'Join', role: 'accent' },
+  ],
+  edges: [
+    { from: 'src', to: ['t1', 't2'], route: 'bus' },
+    { from: ['t1', 't2'], to: 'join', route: 'bus' },
+  ],
+}
+const rBus = S.renderSchematic({ spec: busSpec })
+ok('分支 + 汇合渲染成功', rBus.ok === true, rBus.error ?? '')
+const badBus = S.renderSchematic({
+  spec: { ...busSpec, name: 'bad_bus', edges: [{ from: ['src', 't1'], to: ['t2', 'join'], route: 'bus' }] },
+})
+ok('多对多 bus 被拒', badBus.ok === false, String(badBus.error ?? '').slice(0, 70))
+const oneToOneBus = S.renderSchematic({
+  spec: { ...busSpec, name: 'bad_bus11', edges: [{ from: 'src', to: 't1', route: 'bus' }] },
+})
+ok('两点 bus 被拒（应使用默认接边）', oneToOneBus.ok === false, String(oneToOneBus.error ?? '').slice(0, 70))
+
+/* ── [12] 图标与框外注释（v0.8.1）──────────────────────────────
+ * 图标名拼错必须报错；注释不能压在框或连线上（旧的检查只查"文字在框内/文字互斥"，
+ * 注释掉进主干线里就是它漏掉的缺陷）。
+ */
+console.log('\n[12] 图标与注释')
+const iconSpec = {
+  name: 'verify_icons', outDir: out, size: [7.0, 2.2], style: { preset: 'soft' },
+  cols: [0.2, 0.5, 0.8], rows: [0.5],
+  nodes: [
+    { id: 'd', col: 1, row: 1, label: 'Document', icon: 'document' },
+    { id: 'l', col: 2, row: 1, label: 'List', icon: 'list' },
+    { id: 'n', col: 3, row: 1, label: 'Network', icon: 'network' },
+  ],
+  edges: [{ from: 'd', to: 'l' }, { from: 'l', to: 'n' }],
+}
+const rIcons = S.renderSchematic({ spec: iconSpec })
+ok('图标渲染成功且被统计', rIcons.ok === true && rIcons.stats?.icons === 3,
+  rIcons.error ?? JSON.stringify(rIcons.stats ?? {}))
+const badIcon = S.renderSchematic({
+  spec: { ...iconSpec, name: 'bad_icon', nodes: iconSpec.nodes.map((n) => (n.id === 'd' ? { ...n, icon: 'nope' } : n)) },
+})
+ok('未知图标被拒（不是空白框）', badIcon.ok === false, String(badIcon.error ?? '').slice(0, 70))
+const annotOnEdge = S.renderSchematic({
+  spec: {
+    name: 'bad_annot', outDir: out, size: [7.0, 2.2], style: { preset: 'soft' },
+    cols: [0.2, 0.8], rows: [0.5],
+    nodes: [{ id: 'x', col: 1, row: 1, label: 'X' }, { id: 'y', col: 2, row: 1, label: 'Y' }],
+    edges: [{ from: 'x', to: 'y' }],
+    annotations: [{ text: 'sits on the arrow', x: 3.5, y: 1.1 }],
+  },
+})
+ok('注释压在连线上被拒', annotOnEdge.ok === false, String(annotOnEdge.error ?? '').slice(0, 70))
+ok('压线报错点名了连线', /压连线/.test(String(annotOnEdge.error ?? '')),
+  String(annotOnEdge.error ?? '').slice(-80))
 
 /* ── 技能可达性：工具做出来必须有人叫它 ─────────────────────────────
  * 实测过的失效方式：`assets/figures_kit/` 与 `research_schematic` 是 v0.5.10 加的，

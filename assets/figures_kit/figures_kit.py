@@ -14,6 +14,17 @@ r"""论文示意图工具：由**实测文字尺寸**驱动的布局 + **程序�
     现在 lane() 把车道矩形登记进 sheet.lanes，下面 ④⑤ 两条检查因此真正跑起来。
 本模块把上述判据做成断言，任一失败即报错退出。
 
+## 两套视觉预设（v0.8.1）
+
+`PRESETS["wire"]` 是 v0.5–v0.8.0 的白底黑框样式；`PRESETS["soft"]` 参照
+`paper-hmem-tpami` 的架构图：淡底细边、单行常规体、深蓝空心箭头、
+框内线描图标、分栏子图号。合写用 `resolve_style()`：
+
+    Sheet(7.16, 3.4, {"preset": "soft", "labelPt": 9.0})
+
+`role` 仍是语义角色（normal / muted / accent / accent2 / reject），预设里各自带
+填充、描边与文字色；`register_role()` 追加的角色在 soft 预设里取默认填充 + 自定义描边。
+
 用法：
     from figures_kit import Sheet, INK, MUT, ACC, REJ
     s = Sheet(7.16, 3.0)
@@ -25,32 +36,39 @@ r"""论文示意图工具：由**实测文字尺寸**驱动的布局 + **程序�
     s.save("figure_name")
 """
 from __future__ import annotations
+
+import re
 import shutil
 from pathlib import Path
+
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from matplotlib.patches import FancyBboxPatch, FancyArrowPatch
+from matplotlib.patches import FancyArrowPatch, FancyBboxPatch
+from matplotlib.path import Path as MplPath
 
 HERE = Path(__file__).resolve().parent
 LATEX = HERE.parent / "latex" / "figures"
+
+# 旧的线框预设仍导出这些常量（外部脚本可能 import）
 INK, MUT, ACC, REJ = "#1b1b1f", "#5b5b63", "#1565c0", "#b3261e"
 # 一对部署目标色（蓝 / 橙）：白底上都醒目，互为对立色，且对色觉障碍友好。
 # 图中只把"这是被考核的目标"涂色，其余节点一律近黑 —— 颜色必须有单一含义。
 ACC2 = "#c2410c"
-FS_LAB, FS_DESC = 8.6, 7.0
-PAD, LH = 0.075, 1.42          # 内边距(英寸)、行高系数
-BOX_PAD = 0.012                # 节点框 boxstyle pad：视觉边框比登记矩形外扩这么多
-LANE_PAD = 0.02                # 车道框 boxstyle pad：同上（登记的 rect 即视觉边框）
+FS_LAB, FS_DESC = 8.6, 7.0          # 兼容旧引用；实际字号以 style 为准
+PAD, LH = 0.075, 1.42                # 内边距(英寸)、行高系数
+BOX_PAD = 0.012                      # 节点框 boxstyle pad：视觉边框比登记矩形外扩这么多
+LANE_PAD = 0.02                      # 车道框 boxstyle pad：同上（登记的 rect 即视觉边框）
 LANE_EC, LANE_FC, LANE_LS = "#c7ccd4", "#f7f8fa", (0, (4, 3))
-LANE_BAND = 0.16               # 车道名默认保留带高度（车道名文字必须整段落在其内）
-LANE_LABEL_CLEAR = 0.06        # 车道名文字矩形 ↔ 任一节点框 的最小净空
-LANE_EDGE_CLEAR = 0.04         # 近水平/近垂直连线 ↔ 车道边框 的最小净空（共线重叠即违规）
-LANE_EDGE_EPS = 0.02           # 判定「近水平 / 近垂直」的斜率阈值
+LANE_BAND = 0.16                     # 车道名默认保留带高度（车道名文字必须整段落在其内）
+LANE_LABEL_CLEAR = 0.06              # 车道名文字矩形 ↔ 任一节点框 的最小净空
+LANE_EDGE_CLEAR = 0.04               # 近水平/近垂直连线 ↔ 车道边框 的最小净空（共线重叠即违规）
+LANE_EDGE_EPS = 0.02                 # 判定「近水平 / 近垂直」的斜率阈值
 
 # 角色注册表：role 名 -> 颜色，节点与连线都按它上色。
 # 调用者可用 register_role()/register_roles() 追加自己的语义色，不必改本文件；
 # spec 也可以写顶层 "palette" 字段按图声明，render_schematic 会代其注册。
+# 在 soft 预设里，自定义角色 = 自定义**描边色**（填充取默认淡底）。
 ROLES: dict[str, str] = {
     "normal": INK,
     "muted": MUT,
@@ -58,6 +76,115 @@ ROLES: dict[str, str] = {
     "accent2": ACC2,
     "reject": REJ,
 }
+
+# ── 视觉预设 ────────────────────────────────────────────────────────────────
+# soft：参考 paper-hmem-tpami 的架构图（淡底 #f7f8fa / 细边 #d7dee5 / 深蓝 #244f78
+# 空心 V 箭头 / 单行常规体）。wire：v0.8.0 及以前的白底黑框小圆角。
+PRESETS: dict[str, dict] = {
+    "wire": {
+        "preset": "wire",
+        "family": "DejaVu Sans",
+        "boxFill": "#ffffff",
+        "boxEdge": INK,
+        "boxLw": 1.15,
+        "rounding": 0.03,
+        "labelPt": FS_LAB,
+        "descPt": FS_DESC,
+        "labelWeight": "bold",
+        "text": INK,
+        "muted": MUT,
+        "connector": INK,
+        "connectorLw": 1.15,
+        "arrow": "-|>",
+        "arrowScale": 8.0,
+        "corner": 0.0,
+        "icon": INK,
+        "roles": {
+            "normal": {"edge": INK, "fill": "#ffffff", "text": INK},
+            "muted": {"edge": MUT, "fill": "#ffffff", "text": INK},
+            "accent": {"edge": ACC, "fill": "#ffffff", "text": INK},
+            "accent2": {"edge": ACC2, "fill": "#ffffff", "text": INK},
+            "reject": {"edge": REJ, "fill": "#ffffff", "text": INK},
+        },
+    },
+    "soft": {
+        "preset": "soft",
+        "family": "DejaVu Sans",
+        "boxFill": "#f7f8fa",
+        "boxEdge": "#d7dee5",
+        "boxLw": 0.9,
+        "rounding": 0.035,
+        "labelPt": 9.0,
+        "descPt": 7.4,
+        "labelWeight": "normal",
+        "text": "#202833",
+        "muted": "#56606e",
+        "connector": "#244f78",
+        "connectorLw": 1.05,
+        "arrow": "->",
+        "arrowScale": 9.0,
+        "corner": 0.055,
+        "icon": "#244f78",
+        "roles": {
+            "normal": {"edge": "#d7dee5", "fill": "#f7f8fa", "text": "#202833"},
+            "muted": {"edge": "#e2e6ec", "fill": "#fbfbfc", "text": "#56606e"},
+            "accent": {"edge": "#244f78", "fill": "#eef4f9", "text": "#202833"},
+            "accent2": {"edge": "#b45309", "fill": "#fdf6ec", "text": "#202833"},
+            "reject": {"edge": "#b3261e", "fill": "#fdf3f2", "text": "#202833"},
+        },
+    },
+}
+
+_STYLE_ALIASES = {
+    "font": "family",
+    "fontFamily": "family",
+    "fill": "boxFill",
+    "edge": "boxEdge",
+    "lw": "boxLw",
+    "fsLab": "labelPt",
+    "fsDesc": "descPt",
+    "weight": "labelWeight",
+    "arrowhead": "arrow",
+    "arrowSize": "arrowScale",
+}
+
+
+def resolve_style(style=None) -> dict:
+    """把 ``style``（预设名或 dict）解析成完整样式表；未知键直接报错（防拼写错误静默失效）。"""
+    if style is None:
+        style = {}
+    if isinstance(style, str):
+        style = {"preset": style}
+    if not isinstance(style, dict):
+        raise ValueError(f"style 必须是字符串或对象，收到 {type(style).__name__}")
+    preset = str(style.get("preset") or "soft")
+    if preset not in PRESETS:
+        raise ValueError(f"未知 style.preset='{preset}'（支持 {'/'.join(PRESETS)}）")
+    st = {k: (dict(v) if isinstance(v, dict) else v) for k, v in PRESETS[preset].items()}
+    st["roles"] = {k: dict(v) for k, v in PRESETS[preset]["roles"].items()}
+    for raw_key, value in style.items():
+        if raw_key == "preset":
+            continue
+        key = _STYLE_ALIASES.get(raw_key, raw_key)
+        if key == "roles":
+            if not isinstance(value, dict):
+                raise ValueError("style.roles 必须是 {role: {edge, fill, text}} 对象")
+            for role, spec in value.items():
+                st["roles"].setdefault(role, {}).update(spec or {})
+        elif key in st:
+            st[key] = value
+        else:
+            raise ValueError(
+                f"未知 style 键 '{raw_key}'（可用：{'/'.join(sorted(k for k in st if k not in ('roles', '_resolved')))}）"
+            )
+    # 注册表里新增的 role（register_role / palette）：soft 取默认填充 + 自定义描边
+    st["_resolved"] = True
+    for role, color in ROLES.items():
+        if role not in st["roles"]:
+            st["roles"][role] = {"edge": color, "fill": st["boxFill"], "text": st["text"]}
+        elif preset == "soft" and role not in PRESETS["soft"]["roles"]:
+            st["roles"][role]["edge"] = color
+    return st
 
 
 def register_role(name: str, color: str, *, overwrite: bool = False) -> None:
@@ -81,6 +208,21 @@ def register_roles(mapping, *, overwrite: bool = False) -> None:
     """批量注册，键为角色名、值为颜色（spec 的 palette 字段走这里）。"""
     for name, color in (mapping or {}).items():
         register_role(name, color, overwrite=overwrite)
+
+
+_MATH = re.compile(r"\$[^$]*\$")
+
+
+def _wrap_tokens(text: str) -> list[str]:
+    """按空白切词，但把 ``$...$`` 作为一个不可分的 token。"""
+    out: list[str] = []
+    pos = 0
+    for m in _MATH.finditer(text):
+        out.extend(text[pos:m.start()].split())
+        out.append(m.group(0))
+        pos = m.end()
+    out.extend(text[pos:].split())
+    return out
 
 
 def wrap(text: str, max_lines: int = 3, max_chars: int = 26) -> list[str]:
@@ -143,15 +285,49 @@ def _segment_crosses_rect(px, py, qx, qy, x0, y0, x1, y1, endpoint_margin: float
     return t0 > endpoint_margin and t1 < 1.0 - endpoint_margin
 
 
+def _rounded_path(pts, radius: float) -> MplPath:
+    """折线 -> Path；每个拐角用二次贝塞尔倒成半径 ``radius`` 的圆角。
+
+    参考图的连线是直角折线，但直角在缩放后显得生硬；半径 0 时退回纯折线，
+    因此 wire 预设的观感与旧版完全一致。
+    """
+    pts = [(float(x), float(y)) for x, y in pts]
+    if len(pts) < 2:
+        return MplPath(pts, [MplPath.MOVETO] * max(1, len(pts)))
+    if radius <= 0 or len(pts) == 2:
+        return MplPath(pts, [MplPath.MOVETO] + [MplPath.LINETO] * (len(pts) - 1))
+    verts = [pts[0]]
+    codes = [MplPath.MOVETO]
+    for i in range(1, len(pts) - 1):
+        p0, p1, p2 = pts[i - 1], pts[i], pts[i + 1]
+        d1 = (p0[0] - p1[0], p0[1] - p1[1])
+        d2 = (p2[0] - p1[0], p2[1] - p1[1])
+        l1 = (d1[0] ** 2 + d1[1] ** 2) ** 0.5
+        l2 = (d2[0] ** 2 + d2[1] ** 2) ** 0.5
+        if l1 < 1e-9 or l2 < 1e-9:
+            verts.append(p1); codes.append(MplPath.LINETO)
+            continue
+        r = min(radius, l1 / 2, l2 / 2)
+        a = (p1[0] + d1[0] / l1 * r, p1[1] + d1[1] / l1 * r)
+        b = (p1[0] + d2[0] / l2 * r, p1[1] + d2[1] / l2 * r)
+        verts.extend([a, p1, b])
+        codes.extend([MplPath.LINETO, MplPath.CURVE3, MplPath.CURVE3])
+    verts.append(pts[-1])
+    codes.append(MplPath.LINETO)
+    return MplPath(verts, codes)
+
+
 class Sheet:
     """以英寸为数据坐标的画布；提供文字实测与几何断言。"""
 
-    def __init__(self, w: float, h: float):
+    def __init__(self, w: float, h: float, style=None):
         self.fig = plt.figure(figsize=(w, h), dpi=200)
         self.ax = self.fig.add_axes([0, 0, 1, 1])
         self.ax.set_xlim(0, w); self.ax.set_ylim(0, h); self.ax.axis("off")
         self.w, self.h = w, h
+        self.st = style if isinstance(style, dict) and style.get("_resolved") else resolve_style(style)
         self.texts: list[tuple] = []                 # (artist, x, y, w, h)
+        self.free: list[tuple] = []                  # (artist, x, y, w, h)：框外文字（注释/子图号/底注）
         self.boxes: list[tuple] = []                 # (x, y, w, h, id)
         self.edges: list[tuple] = []                 # (p, q, endpoints)
         self.lanes: list[tuple] = []                 # (x, y, w, h, label)：**视觉边框**（含 LANE_PAD）
@@ -160,15 +336,20 @@ class Sheet:
 
     # ── 文字实测（英寸） ───────────────────────────────────────────────
     def measure(self, s: str, fs: float, weight: str = "normal") -> tuple[float, float]:
-        t = self.ax.text(0, -20, s, fontsize=fs, fontweight=weight)
+        t = self.ax.text(0, -20, s, fontsize=fs, fontweight=weight, family=self.st["family"])
         self.fig.canvas.draw()
         bb = t.get_window_extent(self.fig.canvas.get_renderer())
         t.remove()
         return bb.width / self.fig.dpi, bb.height / self.fig.dpi
 
     def wrap_fit(self, text: str, max_w: float, fs: float, max_lines: int = 4) -> list[str]:
-        """按**实测宽度**换行（不是按字符数）——这样文字绝不会越框。"""
-        words, lines, cur = text.split(), [], ""
+        """按**实测宽度**换行（不是按字符数）——这样文字绝不会越框。
+
+        换行以「词」为最小单位，但 ``$...$`` 数学片段必须整体保留：把
+        ``$C_s(q) \\cup C_x(q)$`` 在数学片段中间拆行，每行都会变成不配对的 ``$``，
+        于是 mathtext 退化成字面量（实测：图上直接画出反斜杠）。所以先按正则切 token。
+        """
+        words, lines, cur = _wrap_tokens(text), [], ""
         for w in words:
             trial = f"{cur} {w}".strip()
             if not cur or self.measure(trial, fs)[0] <= max_w:
@@ -199,38 +380,68 @@ class Sheet:
 
     def size(self, label: str, desc: str, w: float) -> tuple[float, float]:
         """预测量框高（供堆叠布局使用）。"""
-        lab = self.wrap_fit(label, w - 2 * PAD, FS_LAB, 2)
-        dsc = self.wrap_desc(desc, w - 2 * PAD, FS_DESC, 4) if desc else []
-        bh = len(lab) * FS_LAB * LH / 72 + len(dsc) * FS_DESC * LH / 72 + 2 * PAD
+        lab = self.wrap_fit(label, w - 2 * PAD, self.st["labelPt"], 2)
+        dsc = self.wrap_desc(desc, w - 2 * PAD, self.st["descPt"], 4) if desc else []
+        bh = (len(lab) * self.st["labelPt"] * LH / 72
+              + len(dsc) * self.st["descPt"] * LH / 72 + 2 * PAD)
         return w, bh
 
     def node(self, nid: str, label: str, desc: str, x: float, y: float,
-             w: float | None = None, hatch_col: str = INK) -> tuple[float, float, float, float, str]:
-        """画一个节点框（左上角 x,y 为**框中心**）；返回 (x0,y0,w,h)。"""
-        bw = w if w else max(self.measure(label, FS_LAB, "bold")[0],
-                             self.measure(desc, FS_DESC)[0] if desc else 0.0) + 2 * PAD
-        lab_lines = self.wrap_fit(label, bw - 2 * PAD, FS_LAB, 2)
-        desc_lines = self.wrap_desc(desc, bw - 2 * PAD, FS_DESC, 4) if desc else []
-        bh = len(lab_lines) * FS_LAB * LH / 72 + len(desc_lines) * FS_DESC * LH / 72 + 2 * PAD
+             w: float | None = None, hatch_col: str | None = None,
+             role: str = "normal") -> tuple[float, float, float, float, str]:
+        """画一个节点框（x,y 为**框中心**）；返回 (x0,y0,w,h)。
+
+        role 决定填充/描边/文字色（预设里的 roles 表）；``hatch_col`` 仍可单独覆盖描边，
+        以兼容旧调用方。
+        """
+        st = self.st
+        role_style = st["roles"].get(role) or st["roles"]["normal"]
+        edge = hatch_col or role_style["edge"]
+        bw = w if w else max(self.measure(label, st["labelPt"], st["labelWeight"])[0],
+                             self.measure(desc, st["descPt"])[0] if desc else 0.0) + 2 * PAD
+        lab_lines = self.wrap_fit(label, bw - 2 * PAD, st["labelPt"], 2)
+        desc_lines = self.wrap_desc(desc, bw - 2 * PAD, st["descPt"], 4) if desc else []
+        bh = (len(lab_lines) * st["labelPt"] * LH / 72
+              + len(desc_lines) * st["descPt"] * LH / 72 + 2 * PAD)
         x0, y0 = x - bw / 2, y - bh / 2
         self.ax.add_patch(FancyBboxPatch((x0, y0), bw, bh,
-                                         boxstyle=f"round,pad={BOX_PAD},rounding_size=0.03",
-                                         ec=hatch_col, fc="white", lw=1.15, zorder=2))
+                                         boxstyle=f"round,pad={BOX_PAD},rounding_size={st['rounding']}",
+                                         ec=edge, fc=role_style["fill"], lw=st["boxLw"], zorder=2))
         # 游标式排版：每行占据自己完整的一行高，行与行不可能重叠
         # （此前用"加回一行高再减半差"定位描述首行，标题与首行中心只差约 1 pt，必然压字）
         cur = y0 + bh - PAD
         for l in lab_lines:
-            lh = FS_LAB * LH / 72
-            a = self.ax.text(x, cur - lh / 2, l, ha="center", va="center", fontsize=FS_LAB,
-                             fontweight="bold", color=INK, zorder=3)
+            lh = st["labelPt"] * LH / 72
+            a = self.ax.text(x, cur - lh / 2, l, ha="center", va="center", fontsize=st["labelPt"],
+                             fontweight=st["labelWeight"], color=role_style["text"],
+                             family=st["family"], zorder=3)
             self.texts.append((a, x0, y0, bw, bh)); cur -= lh
         for d in desc_lines:
-            lh = FS_DESC * LH / 72
-            a = self.ax.text(x, cur - lh / 2, d, ha="center", va="center", fontsize=FS_DESC,
-                             color=MUT, zorder=3)
+            lh = st["descPt"] * LH / 72
+            a = self.ax.text(x, cur - lh / 2, d, ha="center", va="center", fontsize=st["descPt"],
+                             color=st["muted"], family=st["family"], zorder=3)
             self.texts.append((a, x0, y0, bw, bh)); cur -= lh
         self.boxes.append((x0, y0, bw, bh, nid))
         return x0, y0, bw, bh, nid
+
+    def free_text(self, text: str, x: float, y: float, *, ha: str = "center", va: str = "center",
+                  pt: float | None = None, color: str | None = None, weight: str = "normal",
+                  family: str | None = None) -> tuple:
+        """框外文字（注释 / 子图号 / 底注）。返回 (artist, x, y, w, h)（英寸包围盒）。
+
+        它**不受**「文字必须在框内」约束，但受两条新约束：不能压住任何节点框、
+        不能与任何其它文字重叠（在 assert_clean 的 ⑥ 里检查）。
+        """
+        pt = self.st["descPt"] if pt is None else float(pt)
+        color = color or self.st["muted"]
+        a = self.ax.text(x, y, str(text), ha=ha, va=va, fontsize=pt, color=color,
+                         fontweight=weight, family=family or self.st["family"], zorder=3)
+        bb = a.get_window_extent(self.fig.canvas.get_renderer())
+        inv = self.ax.transData.inverted()
+        (ax0, ay0), (ax1, ay1) = inv.transform([[bb.x0, bb.y0], [bb.x1, bb.y1]])
+        rect = (a, min(ax0, ax1), min(ay0, ay1), abs(ax1 - ax0), abs(ay1 - ay0))
+        self.free.append(rect)
+        return rect
 
     def group(self, x0, y0, x1, y1, label: str):
         """虚线组框（无保留带语义）；返回**实际绘制**的矩形 (x0,y0,w,h)（含 boxstyle pad）。
@@ -242,7 +453,8 @@ class Sheet:
                                          boxstyle=f"round,pad={LANE_PAD},rounding_size=0.04",
                                          ec=LANE_EC, fc=LANE_FC, lw=1.0, ls=LANE_LS, zorder=1))
         self.ax.text(x0 + 0.07, y1 - 0.055, label, ha="left", va="top",
-                     fontsize=FS_DESC, color=MUT, zorder=3)
+                     fontsize=self.st["descPt"], color=self.st["muted"],
+                     family=self.st["family"], zorder=3)
         return (x0 - LANE_PAD, y0 - LANE_PAD, (x1 - x0) + 2 * LANE_PAD, (y1 - y0) + 2 * LANE_PAD)
 
     def lane(self, x0, y0, x1, y1, label: str, label_band: float = LANE_BAND) -> float:
@@ -265,21 +477,29 @@ class Sheet:
         self.lane_bands.append(label_band)
         return y1 - label_band
 
-    def arrow(self, p, q, color=INK, ls="-", rad=0.0, lw=1.15):
-        self.ax.add_patch(FancyArrowPatch(p, q, arrowstyle="-|>", mutation_scale=8,
-                                          color=color, lw=lw, linestyle=ls, zorder=4,
-                                          connectionstyle=f"arc3,rad={rad}",
-                                          shrinkA=1.5, shrinkB=1.5))
+    def arrow(self, p, q, color=None, ls="-", rad=0.0, lw=None, arrow=True, corner=None):
+        st = self.st
+        self.ax.add_patch(FancyArrowPatch(
+            p, q, arrowstyle=st["arrow"] if arrow else "-",
+            mutation_scale=st["arrowScale"], color=color or st["connector"],
+            lw=st["connectorLw"] if lw is None else lw, linestyle=ls, zorder=4,
+            connectionstyle=f"arc3,rad={rad}", shrinkA=1.5, shrinkB=1.5,
+            joinstyle="round", capstyle="round"))
         self.edges.append(([p, q], None))
 
-    def poly(self, pts, color=INK, ls="-", lw=1.15):
-        """折线箭头：逐段画直线，末段带箭头；登记为多段折线供穿框检查。"""
-        for i in range(len(pts) - 1):
-            a, b = pts[i], pts[i + 1]
-            last = i == len(pts) - 2
-            self.ax.add_patch(FancyArrowPatch(a, b, arrowstyle="-|>" if last else "-",
-                                              mutation_scale=9, color=color, lw=lw,
-                                              linestyle=ls, zorder=4, shrinkA=0, shrinkB=0))
+    def poly(self, pts, color=None, ls="-", lw=None, arrow=True, corner=None):
+        """折线箭头：整条折线一条 Path（拐角可倒圆），末段带箭头；登记为多段折线供穿框检查。"""
+        st = self.st
+        pts = [(float(x), float(y)) for x, y in pts]
+        if len(pts) < 2:
+            return
+        radius = st["corner"] if corner is None else float(corner)
+        self.ax.add_patch(FancyArrowPatch(
+            path=_rounded_path(pts, radius),
+            arrowstyle=st["arrow"] if arrow else "-",
+            mutation_scale=st["arrowScale"], color=color or st["connector"],
+            lw=st["connectorLw"] if lw is None else lw, linestyle=ls, zorder=4,
+            shrinkA=0, shrinkB=0, joinstyle="round", capstyle="round"))
         self.edges.append((list(pts), None))
 
     def edge(self, src: tuple[float, float, float, float, str],
@@ -298,7 +518,8 @@ class Sheet:
         ① 每段文字都在自己的框内；①b 任意两段文字不重叠；② 任意两节点框不重叠；
         ③ 连线不穿非端点框；④ **车道名不压任何节点框**（净空 >= LANE_LABEL_CLEAR）；
         ⑤ **连线不沿着车道边框走**（近水平段查车道上下边框 / 近垂直段查车道左右边框，
-           共线且投影重叠即违规，净空 >= LANE_EDGE_CLEAR）——垂直穿过边框一点仍合法。
+           共线且投影重叠即违规，净空 >= LANE_EDGE_CLEAR）——垂直穿过边框一点仍合法；
+        ⑥ 框外文字（注释 / 子图号 / 底注）不压任何节点框。
         """
         r = self.fig.canvas.get_renderer()
         bad = []
@@ -313,6 +534,8 @@ class Sheet:
             bb = a.get_window_extent(r)
             rects.append((bb.x0 / self.fig.dpi, bb.y0 / self.fig.dpi,
                           bb.x1 / self.fig.dpi, bb.y1 / self.fig.dpi, a.get_text()))
+        for a, fx, fy, fw, fh in self.free:                       # 框外文字同样参与互斥检查
+            rects.append((fx, fy, fx + fw, fy + fh, a.get_text()))
         for i in range(len(rects)):
             for j in range(i + 1, len(rects)):
                 ax0, ay0, ax1, ay1, at = rects[i]; bx0, by0, bx1, by1, bt = rects[j]
@@ -344,11 +567,11 @@ class Sheet:
                         break
         # ④ 车道名不得压到任何节点框（车道名保留带就是为此存在的）
         m_lab = None
-        for (lx0, ly0, lw, lh, lbl), artist, band in zip(self.lanes, self.lane_labels, self.lane_bands):
+        for (lx0, ly0, lw_, lh_, lbl), artist, band in zip(self.lanes, self.lane_labels, self.lane_bands):
             bb = artist.get_window_extent(r)
             tx0, ty0 = bb.x0 / self.fig.dpi, bb.y0 / self.fig.dpi
             tx1, ty1 = bb.x1 / self.fig.dpi, bb.y1 / self.fig.dpi
-            if ty0 < ly0 + lh - band - 0.005:                     # 保留带没留够：车道名伸到带外
+            if ty0 < ly0 + lh_ - band - 0.005:                    # 保留带没留够：车道名伸到带外
                 bad.append(f"车道名越出保留带({band:.2f} in): 「{lbl[:24]}」")
             for x0, y0, bw, bh, nid in self.boxes:
                 bx0, by0 = x0 - BOX_PAD, y0 - BOX_PAD             # 用**视觉边框**（含 pad）算净空
@@ -388,6 +611,34 @@ class Sheet:
                                 if d < LANE_EDGE_CLEAR:
                                     bad.append(f"连线沿车道{tag}边框: {who} × {short}"
                                                f"（净空 {d*72:.1f} pt < {LANE_EDGE_CLEAR*72:.0f} pt）")
+        # ⑥ 框外文字不得压住节点框（注释/子图号/底注在参考图里都排在框外）
+        for a, fx, fy, fw, fh in self.free:
+            for x0, y0, bw, bh, nid in self.boxes:
+                bx0, by0 = x0 - BOX_PAD, y0 - BOX_PAD
+                bx1, by1 = x0 + bw + BOX_PAD, y0 + bh + BOX_PAD
+                ox = min(fx + fw, bx1) - max(fx, bx0)
+                oy = min(fy + fh, by1) - max(fy, by0)
+                if ox > 0.002 and oy > 0.002:
+                    bad.append(f"框外文字压框: 「{a.get_text()[:24]}」 × {nid}")
+        # ⑦ 框外文字不得压住连线（注释掉进主干线里，读起来像删掉了两个字）
+        for a, fx, fy, fw, fh in self.free:
+            for pts, ends in self.edges:
+                hit = False
+                for i in range(len(pts) - 1):
+                    (px, py), (qx, qy) = pts[i], pts[i + 1]
+                    # 用"区间相交长度"而不是"中段穿越"：连线**从文字内部起步**同样算压字
+                    # （实测：汇合主干正好从注释 bbox 里开始，t0=0 被旧判据当成合法端点）。
+                    iv = _segment_rect_interval(px, py, qx, qy, fx + 0.004, fy + 0.004,
+                                                fx + fw - 0.004, fy + fh - 0.004)
+                    if iv is None:
+                        continue
+                    length = ((qx - px) ** 2 + (qy - py) ** 2) ** 0.5
+                    if (iv[1] - iv[0]) * length > 0.01:
+                        bad.append(f"框外文字压连线: 「{a.get_text()[:24]}」 × {ends[0] if ends else '?'}")
+                        hit = True
+                        break
+                if hit:
+                    break
         if bad:
             raise AssertionError(f"{name} 布局校验失败:\n  " + "\n  ".join(sorted(set(bad))[:12]))
         tail = f" / {len(self.lanes)} 车道" if self.lanes else ""
@@ -395,9 +646,10 @@ class Sheet:
             tail += f"；车道名↔节点框最小净空 {m_lab*72:.1f} pt"
         if m_edge is not None:
             tail += f"；连线↔车道边框最小净空 {m_edge*72:.1f} pt"
-        print(f"  {name}: 校验通过（{len(self.boxes)} 框 / {len(self.texts)} 段文字 / "
+        print(f"  {name}: 校验通过（{len(self.boxes)} 框 / {len(self.texts)+len(self.free)} 段文字 / "
               f"{len(self.edges)} 连线{tail}）")
-        return {"boxes": len(self.boxes), "texts": len(self.texts), "edges": len(self.edges),
+        return {"boxes": len(self.boxes), "texts": len(self.texts) + len(self.free),
+                "freeTexts": len(self.free), "edges": len(self.edges),
                 "lanes": len(self.lanes), "lane_label_clear_in": m_lab, "lane_edge_clear_in": m_edge}
 
     def save(self, name: str, png: bool = False):
@@ -415,5 +667,3 @@ class Sheet:
             note = "（PDF + PNG 均已同步）"
         plt.close(self.fig)
         print(f"  → {out.name} {note}")
-
-

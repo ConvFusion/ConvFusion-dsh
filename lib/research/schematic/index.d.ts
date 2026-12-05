@@ -3,8 +3,9 @@
  *
  * ## 为什么要有这一层
  *
- * 本课题组把论文**示意图**的画法固化成了一套样式与几何纪律（白底黑框小圆角、
- * 粗体标题+灰描述、单栏 ≥7pt、出厂前跑几何断言）。这套东西此前只存在于
+ * 本课题组把论文**示意图**的画法固化成了一套样式与几何纪律（v0.8.1 起默认 *soft*：
+ * 淡底细边、深蓝空心箭头、单行常规体、框内图标；`preset: "wire"` 保留旧的白底黑框粗体标题；
+ * 单栏 ≥7pt、出厂前跑几何断言）。这套东西此前只存在于
  * **某一个工作区的 `papers/figures_kit.py`** 里，于是：
  *
  *   · 其它工作区要用它，只能把脚本复制过去 —— 复制出来的副本会和源分叉；
@@ -31,6 +32,14 @@ export { COLUMN_WIDTH_PT, FULL_WIDTH_PT, MIN_LEGIBLE_PT };
 export type { PythonProbe };
 /** 定位包内的 `render_schematic.py`（与 svg2pdf 同一套兜底策略）。 */
 export declare function findSchematicScript(): string | null;
+/**
+ * 参数闸：分栏图没有顶层 `nodes`（每个 `panels[]` 自己带 nodes）。
+ * 只检查"至少有一个"—— 具体几何/字段错误由渲染器报，这里不重复判定。
+ */
+export declare function schematicPayloadError(args: {
+    nodes?: unknown;
+    panels?: unknown;
+}): string | null;
 export interface SchematicRenderResult {
     ok: boolean;
     name?: string;
@@ -42,11 +51,23 @@ export interface SchematicRenderResult {
     effectiveNodePt?: [number, number];
     /** 描述字号是否达到可读下限（{@link MIN_LEGIBLE_PT}）。 */
     legible?: boolean;
+    /** 实际使用的样式预设（`soft` / `wire`）。 */
+    preset?: string;
     stats?: {
         boxes: number;
         texts: number;
         edges: number;
         lanes: number;
+        /** 框外文字（注释 / 子图号 / 底注）段数。 */
+        freeTexts?: number;
+        /** 分栏数（v0.8.1）。 */
+        panels?: number;
+        /** 框内图标数（v0.8.1）。 */
+        icons?: number;
+        /** 框外注释数（v0.8.1）。 */
+        annotations?: number;
+        lane_label_clear_in?: number | null;
+        lane_edge_clear_in?: number | null;
     };
     error?: string;
     /** Python 探测失败时的候选清单。 */

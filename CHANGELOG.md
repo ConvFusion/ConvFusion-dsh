@@ -1,5 +1,48 @@
 # 版本记录
 
+## v0.8.1
+
+### 改进：论文示意图从「线框图」升级为「软质描边」版式
+
+`research_schematic` 此前的默认观感是白底黑框 + 粗体标题 + 灰描述，本质上只是线框图。
+现参照 `papers/paper-hmem-tpami/latex/figures/fig1_hmem_architecture_panels.pdf` 的画法重做：
+
+- **样式预设**：`style.preset = "soft"`（默认）/ `"wire"`（旧观感）。`soft` 是淡底
+  `#f7f8fa`、细边 `#d7dee5`、深蓝 `#244f78` 空心 V 箭头、拐角倒圆、单行常规体 9pt；
+  `wire` 保留旧的白底黑框、粗体标题与实心小箭头，旧图写 `{"preset": "wire"}` 即可原样重出。
+  其余 `style` 键（`boxFill` / `boxEdge` / `connector` / `labelPt` / `descPt` /
+  `labelWeight` / `arrow` / `corner` / `icon` / `roles` …）可按图覆盖，拼错的键直接报错。
+- **分栏 `panels[]`**：一块画布放 `(a)`、`(b)` 子图；每栏自己的 `nodes` / `edges` /
+  `cols` / `rows` / `width` / `margin` / `note`，宽度按 `width` 固定或均分，整组居中，
+  栏间画浅灰分隔线，底部居中画子图号。栏内 `x` 是栏内坐标；跨栏连边直接报错。
+  分栏画布默认 `[7.16, 3.3]`（约 2.1 宽高比，`width=\textwidth` 时正文 9pt）。
+- **总线 `route: "bus"`**：`from` 单点 + `to` 数组是分支，反向是汇合；一条主干 + 直角折线，
+  箭头只画在线头进框处；`axis` / `at`（主干位置 0–1）/ `trunk`（英寸）可调。
+  多对多、以及两端都是单点的 `bus` 都会被拒并说明原因。
+- **框外注释 `annotations[]`**：`at` 指向节点 + `side`（below/above/left/right）+
+  `dx`/`dy`/`gap`/`leader`，或给绝对 `x`/`y`；用于参考图里 "Dense and lexical search"
+  这类灰字。它可以写在顶层，也可以写进某一栏。
+- **框内图标 `nodes[].icon`**：接入 `node_icons.py`（document / list / search / database /
+  table / network / layers / pack / clock / lock / chart / code / shield / check …），
+  图标占左侧槽位、文字右移；未知图标名报错，而不是留一个空白框。
+- **校验新增两条**：框外文字（注释 / 子图号 / 底注）不得压住节点框、不得压住连线；
+  自由文本与框内文字一起参与互斥检查。折线改走 `Path`，拐角可倒圆（`corner`，wire 为 0）。
+
+### 接口
+
+`research_schematic` 新增 `panels` / `annotations` / `style` 三个参数；
+`edges[].from`/`to` 允许数组（`route: "bus"`）；`nodes[].icon` 生效。
+样板：`assets/figures_kit/examples/panels_architecture.json`
+（两栏 + 分支/汇合 + 图标 + 注释，随包发行并被自检渲染）。
+
+### 文档与验证
+
+- C08P07 `paper-diagrams.md` 增加「Rich schematics: panels, buses, annotations, icons」一节，
+  「Which tool」表与工具契约同步；旧 `lanes_feedback.json` 样板继续保留。
+- `scripts/verify-schematic.mjs` 新增 4 段：[9] 预设与 wire 兼容、[10] 分栏、[11] bus、
+  [12] 图标与注释压线（**64 passed / 0 failed**）。
+- `scripts/verify-paper-diagrams.mjs` 477 passed；`verify-method-codes.mjs` 356 passed。
+
 ## v0.8.0
 
 ### 新增：GPU 资源连接（对齐 Codex 客户端）

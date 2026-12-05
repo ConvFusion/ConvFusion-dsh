@@ -124,9 +124,9 @@ Two renderers ship with the plugin. They are **not** interchangeable, and **one 
 
 | | `research_schematic` | `research_diagram` |
 |---|---|---|
-| **style** | the lab's **fixed** style — white box, near-black border, bold title + grey line — so figures from different workspaces still look like one project's | your own style tokens, chosen per figure |
-| **you author** | boxes on a grid (`col` / `row`) or placed in inches inside lane containers (`x`, `width`, `lane`), plus **explicit routes** (`auto` / `v` / `down` / `back` / `over` / `rowgap` / `outer` / `points`) | a Diagram IR: nodes / groups / edges, routed by the renderer |
-| **it verifies** | text inside its box · no text-on-text · no box-on-box · no edge through a non-endpoint box · lane clearances | endpoint piling · edges drawn on top of each other · an edge crossing a foreign container · label clearance · claim refs that do not exist |
+| **style** | the lab's **fixed** style — by default the *soft* look (tinted `#f7f8fa` boxes, thin `#d7dee5` border, navy `#244f78` open-V connectors, single-line 9 pt labels, icons); `preset: "wire"` keeps the pre-v0.8.1 white box + near-black border + bold title | your own style tokens, chosen per figure |
+| **you author** | boxes on a grid (`col` / `row`) or placed in inches inside lane containers (`x`, `width`, `lane`), optionally split into `panels[]`; **explicit routes** (`auto` / `v` / `down` / `back` / `over` / `rowgap` / `outer` / `bus` / `points`); box `icon`; `annotations[]` for text outside the flow | a Diagram IR: nodes / groups / edges, routed by the renderer |
+| **it verifies** | text inside its box · no text-on-text · no box-on-box · no edge through a non-endpoint box · lane clearances · free text (annotations, sub-captions, notes) that does not sit on a box or a connector | endpoint piling · edges drawn on top of each other · an edge crossing a foreign container · label clearance · claim refs that do not exist |
 | **it cannot express** | a message timeline · a state machine with self-transitions · claim/evidence binding · cards | — |
 | **output** | `figures/<name>.pdf` (vector, directly usable by LaTeX) | `figures/<name>.{json,svg}` + an exported `.pdf` |
 
@@ -148,12 +148,15 @@ One call renders one `.pdf`; there is no IR to keep in sync.
 
 | Input | Meaning |
 |---|---|
-| `nodes[]` | boxes in reading order: `label` (bold), `desc` (grey), `role` = normal / accent / reject, and placement — `col`/`row` on the grid, or `lane` + `x`/`width` in lane mode |
+| `nodes[]` | boxes in reading order: `label`, `desc` (optional second line), `role` = normal / muted / accent / accent2 / reject, optional `icon` (see below), and placement — `col`/`row` on the grid, or `lane` + `x`/`width` in lane mode |
 | `lanes[]` | optional lane containers (`{id, label}`): the lane rectangle and the canvas height are computed from the measured size of their member boxes, so never pass coordinates |
-| `edges[]` | connections with an explicit `route`: `auto` / `v` / `down` / `back` / `over` / `around` / `lshape` / `leftup` / `left` / `rowgap` / `outer` / `points`. See the return-edge note below — the choice matters and the wrong one is rejected with an error naming a box |
+| `panels[]` | split the canvas into labelled sub-figures (see [Rich schematics](#rich-schematics-panels-buses-annotations-icons)) |
+| `annotations[]` | grey text outside the flow, optionally with a leader line |
+| `edges[]` | connections with an explicit `route`: `auto` / `v` / `down` / `back` / `over` / `around` / `lshape` / `leftup` / `left` / `rowgap` / `outer` / `bus` / `points`. `bus` takes arrays in `from`/`to`. See the return-edge note below — the choice matters and the wrong one is rejected with an error naming a box |
 | `cols` / `rows` | column and row centres as fractions of the inner width / height |
-| `size` | canvas in inches (default `[3.45, 1.9]`, aspect 1.8) |
-| `note` | one grey line under the flow |
+| `size` | canvas in inches (default `[3.45, 1.9]`; panel figures default `[7.16, 3.3]`, aspect ≈ 2.1) |
+| `style` | `{"preset": "soft" \| "wire"}` plus optional overrides (`boxFill`, `boxEdge`, `connector`, `labelPt`, `descPt`, `labelWeight`, `arrow`, `corner`, `icon`, `family`, `roles` …) |
+| `note` | one grey line under the flow (per-panel `note` is allowed inside `panels[]`) |
 | `columnWidthPt` | the width the figure will be drawn at (252 single column / 516 full width); decides the reported `legible` flag |
 
 A worked swimlane example ships with the plugin at `assets/figures_kit/examples/lanes_feedback.json` — read it before writing your first lane figure.
@@ -172,6 +175,48 @@ Passing `rows` to a lane figure silently switches it to mode B, so boxes in diff
 **Every edge must be horizontal or vertical, and `route: "v"` only works in-column.** `route: "v"` connects box A's bottom to box B's top, but it draws between the two boxes' **centre x** — so if the boxes do not overlap horizontally the result is a **diagonal** that starts and ends exactly on the box borders. That diagonal passes every endpoint-anchored check while looking like the line leaves the box. So: same-row neighbours use the default horizontal connection; a cross-lane trunk is `v` **only** when the two boxes share a column, which usually means reordering one lane (a right-to-left lane reads fine and puts the entry box under its predecessor). Check the produced figure, not just `ok: true`: pick a few segments and confirm Δx = 0 or Δy = 0.
 
 **Keep it wide and short** (aspect ≥ 1.8): the figure is scaled by column width / canvas width, so a wide canvas makes the text unreadable. The result reports `effectiveNodePt` and `legible`; a wide schematic is normally a **full-width** float, and the same figure that fails at one column can pass at two.
+
+### Rich schematics: panels, buses, annotations, icons
+
+The default `soft` style exists because a figure made only of white rectangles and straight arrows
+reads as a wireframe: it shows the boxes but not the *shape* of the argument. Four declarative
+features carry the rest, and all of them are still layout-free — you describe them, the renderer
+places them.
+
+**`panels[]` — one canvas, several sub-figures.** Each panel has its own `label` (`"(a)"`), `nodes`,
+`edges`, optional `cols` / `rows` / `width` / `margin` and `note`. The renderer allocates the widths
+(give `width` in inches to fix one), centres the group, draws a light separator between panels and
+a serif `(a)` / `(b)` under each. Omit `cols` / `rows` and the columns/rows are derived from the
+maximum `col` / `row` index, evenly spaced. `x` inside a panel is **panel-local** inches. Panels
+cannot contain `lanes`, and an edge may not cross panels.
+
+**`route: "bus"` — branch and merge.** Say what the figure means instead of drawing elbows:
+
+```json
+{ "from": "q",        "to": ["summary", "dialog"], "route": "bus" },
+{ "from": ["summary", "dialog"], "to": "estimate",  "route": "bus" }
+```
+
+The renderer draws one stem, a shared trunk, one stub per endpoint and an arrowhead only where the
+flow enters a box. `axis` is inferred from the **centroid** of the two sides; `at` (0–1) moves the
+trunk, `trunk` pins it in inches. Two-point `bus` edges and multi-to-multi are rejected — split them.
+
+**`annotations[]` — text outside the flow.** Each item is
+`{text, at, side, dx, dy, leader, pt, color}`: `at` is a node id, `side` is one of `below` /
+`above` / `left` / `right`, and absolute `x` / `y` is the alternative to `at`. This is where the
+small grey labels go ("zero labels", "charged query"). Two rules bite: the label must not land on a
+connector (offset it with `dx`, or put it on a `side` the edge does not leave from), and it must not
+overlap another label. Both are geometry errors, not warnings.
+
+**`nodes[].icon` — line icon in a left gutter.** `document`, `list`, `search`, `database`, `table`,
+`network`, `layers`, `pack`, `clock`, `lock`, `chart`, `code`, `shield`, `check`, `person`, `state`,
+`link`, `execute`, `resolve`, `branch`, `reasoning`, `kernelharness`, `cross`. An icon reserves a
+gutter and shifts the label right; an unknown name is an error, never a blank box.
+
+A panel figure is a **full-width** float: the tool judges its legibility at 516 pt (a single-column
+figure is judged at 252 pt), which is why the panel canvas defaults to 7.16 in. A complete worked
+example ships at `assets/figures_kit/examples/panels_architecture.json` — two panels, a branch, a
+merge, icons and annotations. Read it before writing the first rich figure.
 
 ### `research_diagram` — a Diagram IR you control
 
