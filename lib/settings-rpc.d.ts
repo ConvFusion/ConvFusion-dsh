@@ -72,6 +72,7 @@
  * 所以 v0.1.5 的 `methodTemplates[module][promptId]` 在 v2 里就是
  * `customizations[skillId][section]` —— 存储形态没变，变的只是键的语义。
  */
+import type { ProbeGpuUsage } from './gpu-usage.js';
 import type { SkillCustomizationStore } from './research/skill-customization.js';
 import type { PaidBriefStore } from './research/paid-briefs.js';
 import { type WorkIdentityStore, type WorkspaceStatus } from './research/work-identity.js';
@@ -532,6 +533,12 @@ export interface SettingsRpcDeps {
     version?: string;
     /** 环境变量（测试注入；缺省 `process.env`）。 */
     env?: NodeJS.ProcessEnv;
+    /**
+     * GPU 资源探测实现（测试注入；缺省 = 经 ssh-config 连进容器读 /proc 与 nvidia-smi）。
+     *
+     * 探测需要真实 SSH，离线自检用它换成假快照；生产路径永远走默认实现。
+     */
+    probeGpuUsage?: ProbeGpuUsage;
     /**
      * 「这一项简报已经买过」的本地记录（`paid-briefs.ts`）。
      *

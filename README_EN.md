@@ -157,6 +157,8 @@ Once your account is assigned GPU hosts, research workspaces gain a **GPU hosts*
 (`Progress | Community | GPU hosts`):
 
 1. See each host's **status**: GPU model/count, how far the Tailscale share got, and whether the Docker workspace is provisioned.
+   A provisioned environment can also **check usage**: CPU, RAM and each GPU's utilization and VRAM
+   (direct SSH uses the Tailscale IP, not MagicDNS).
 2. **Request Docker workspace** generates an ed25519 key on this machine and sends **only the public key** to the server.
    The panel is reachable in three places (same implementation): the **GPU hosts** conversation tab,
    the third tab under **Settings → ConvFusion** (before system settings), and the entry to the right

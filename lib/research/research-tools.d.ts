@@ -34,6 +34,7 @@ import { type PaperDownloadDeps } from './paper-download.js';
 import { type BibEntry, type ComposeInput } from './latex.js';
 import { openQuestions } from './research-state.js';
 import type { Config } from '../config.js';
+import type { ProbeGpuUsage } from '../gpu-usage.js';
 import type { ServerRequestOptions } from '../server-client.js';
 /** 工具名（`research_` 命名空间，与 Skill/Plan 资产一致）。 */
 export declare const PROJECT_TOOL = "research_project";
@@ -59,6 +60,8 @@ export interface GpuToolDeps {
     getConfig: () => Partial<Config>;
     env?: NodeJS.ProcessEnv;
     net?: ServerRequestOptions;
+    /** 资源探测实现（测试注入；缺省 = 经 ssh-config 进容器读 /proc 与 nvidia-smi）。 */
+    probeUsage?: ProbeGpuUsage;
 }
 /** 决策辅助依赖（缺省 = 该宿主未接线，工具恒返回 `skipped/disabled`）。 */
 export interface DecisionAssistDeps {

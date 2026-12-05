@@ -74,3 +74,23 @@ export interface GpuRequestReceipt {
 }
 /** GPU 占用（服务器 `GPUActivityView`；查不到时如实给 `unknown`）。 */
 export type GpuActivity = 'busy' | 'idle' | 'unknown';
+/** 一条内存读数（MiB）。 */
+export interface GpuUsageMemory {
+    usedMiB: number;
+    totalMiB: number;
+}
+/**
+ * 从 Docker 实验环境内部读到的一份资源快照。
+ *
+ * ⚠️ 每一项都可能是 `null`（读不到 ≠ 0）：容器里没有 `nvidia-smi`、权限不允许、
+ * 或 `/proc` 不可用时，界面必须显示「不可用」而不是画一个 0。
+ */
+export interface GpuUsageSnapshot {
+    cpuPercent: number | null;
+    memory: GpuUsageMemory | null;
+    gpus: Array<{
+        index: number;
+        utilizationPercent: number | null;
+        memory: GpuUsageMemory | null;
+    }>;
+}

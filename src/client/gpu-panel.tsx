@@ -1,42 +1,40 @@
 /**
- * ConvFusion 2.0 — 会话 Tab「GPU 主机」的正文
- *
- * ```text
- * 对话 | 轨迹 | 研究进展（19） | 科V社区（20） | GPU 主机（21）
- * ```
+ * ConvFusion 2.0 — GPU 主机面板（**三处入口共用**：会话 Tab / 设置页 Tab / 右上角浮层）
  *
  * ## 这一页解决什么
  *
  * 账号在 ConvFusion.com 上被分配了 GPU 主机；实验跑在这台主机的 **Docker 实验环境**里。
- * 用户需要看见三件事、并能做两个动作：
+ * 用户需要看见三件事、并能做三个动作：
  *
  * ```text
  * 看见：分到了哪几台（型号/数量）、Tailscale 共享到哪一步、Docker 环境开没开
  * 动作：申请 Docker 实验环境（本机生成密钥，只把公钥交给服务器）
+ *       探测资源（CPU / 内存 / 每卡利用率与显存，来自容器内部）
  *       拿到一条可执行的 SSH 命令（或直接把"用这台跑实验"填进对话）
  * ```
  *
- * ## 三条边界
+ * ## 四条边界
  *
- * 1. **私钥不出本机**：页面只拿摘要与命令；密钥、ssh-config、known_hosts 全在宿主
- *    （`src/gpu.ts`）。这里**没有**任何网络请求，数据面只走宿主已有的 `/dsh-convfusion` RPC。
+ * 1. **私钥不出本机**：页面只拿摘要、命令与用量；密钥、ssh-config、known_hosts 全在宿主
+ *    （`src/gpu.ts`）。这里没有任何自建网络请求，数据面只走宿主 `/dsh-convfusion` RPC。
  * 2. **不发明状态**：`signed-out` / `unsupported` / `error` 必须分开说，
- *    空列表就说空列表 —— 不把"没登录"显示成"没有主机"。
- * 3. **推荐路径是对话**：手动 SSH 是次要入口（codex 的同一结论：尽量让 Agent 连接，
- *    用户不要手抄 IP/端口）。所以 DSH 指引默认展开、SSH 命令默认折叠。
+ *    空列表就说空列表 —— 不把"没登录"显示成"没有主机"；用量读不到显示「不可用」而非 0。
+ * 3. **推荐路径是对话**：手动 SSH 是次要入口，默认折叠；DSH 使用指引默认展开。
+ * 4. **复制要能自证**：命令点一下即复制，复制失败必须**说出来**（"请手动选中复制"），
+ *    不能再出现"以为复制到了、粘出来的却是别的内容"。
  *
- * ## 为什么自己给滚动与列宽
+ * ## 与 Codex 客户端的关系
  *
- * `conversation.view` 的容器是 `flex: 1; min-height: 0`、**没有 overflow**，外层
- * `.centerCol` 还是 `overflow: hidden`；不自己给滚动，长内容会被裁掉。列宽沿用
- * 「研究进展 / 科V社区」的固定居中列（880px），不用对话那条可拖拽宽度。
+ * 2026-12 对齐 Codex 的两笔改动：SSH 直连只用 **Tailscale IP**（不依赖 MagicDNS）；
+ * 新增资源探测（`GpuUsagePanel`）。复制反馈沿用本插件自己的就地提示（codex 用的是 popover）。
  */
 
 import React from 'react'
 import { copyText } from './clipboard.js'
-import type { GpuConnection, GpuWorkspaceSummary } from './gpu-host-types.js'
+import type { GpuWorkspaceSummary } from './gpu-host-types.js'
 import type { Translate } from './i18n/index.js'
 import type { SettingsSend } from './settings.js'
+import { GpuUsagePanel } from './gpu-usage-panel.js'
 
 /** 主机的网络共享是否已经可用（只有这两种状态能连）。 */
 export function networkReady(host: Pick<GpuWorkspaceSummary, 'networkAccess'>): boolean {
@@ -61,6 +59,16 @@ export function gpuSpecText(host: Pick<GpuWorkspaceSummary, 'gpuModel' | 'gpuCou
 type HostsState =
   | { status: 'loading' | 'signed-out' | 'unsupported' | 'error' }
   | { status: 'ready'; hosts: GpuWorkspaceSummary[] }
+
+/**
+ * 一台主机当前展开的面板（同一时刻只展开一个，与 Codex 一致）。
+ *
+ * `ssh` 模式先占位再取命令：命令是宿主经 RPC 现算的（写 ssh-config），
+ * 期间显示「正在准备 SSH 命令…」，失败则显示原因，不会留下一个空面板。
+ */
+type ConnectionPanel =
+  | { hostId: string; mode: 'dsh' }
+  | { hostId: string; mode: 'ssh'; outcome?: { command: string } | { error: string } }
 
 export interface GpuHostsPanelProps {
   send: SettingsSend
@@ -90,17 +98,17 @@ export function GpuHostsPanel({
   const [revision, setRevision] = React.useState(0)
   const [actionHost, setActionHost] = React.useState<string | null>(null)
   const [actionError, setActionError] = React.useState('')
-  const [connection, setConnection] = React.useState<Pick<GpuConnection, 'hostId' | 'command'> | null>(null)
-  const [openGuides, setOpenGuides] = React.useState<Record<string, boolean>>({})
-  const [copied, setCopied] = React.useState<string | null>(null)
-  const copyTimer = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [connection, setConnection] = React.useState<ConnectionPanel | null>(null)
+  const [copyFeedback, setCopyFeedback] = React.useState<
+    { hostId: string; target: 'prompt' | 'ssh'; ok: boolean } | null
+  >(null)
 
-  React.useEffect(
-    () => () => {
-      if (copyTimer.current) clearTimeout(copyTimer.current)
-    },
-    [],
-  )
+  // 复制提示 1.8 s（普通）/ 2.8 s（失败，留够阅读时间）后自动消失。
+  React.useEffect(() => {
+    if (!copyFeedback) return undefined
+    const timer = setTimeout(() => setCopyFeedback(null), copyFeedback.ok ? 1800 : 2800)
+    return () => clearTimeout(timer)
+  }, [copyFeedback])
 
   React.useEffect(() => {
     const controller = new AbortController()
@@ -110,9 +118,11 @@ export function GpuHostsPanel({
         if (result.ok) {
           // 宿主的返回必须是列表：形状不对按失败处理，不把"读不到"画成"没有主机"
           const value = result.value
-          setState(Array.isArray(value)
-            ? { status: 'ready', hosts: value as GpuWorkspaceSummary[] }
-            : { status: 'error' })
+          setState(
+            Array.isArray(value)
+              ? { status: 'ready', hosts: value as GpuWorkspaceSummary[] }
+              : { status: 'error' },
+          )
           return
         }
         const code = result.error?.code
@@ -135,33 +145,24 @@ export function GpuHostsPanel({
   const refresh = (): void => {
     if (loading || actionHost) return
     setConnection(null)
-    setOpenGuides({})
+    setCopyFeedback(null)
     setActionError('')
     setState({ status: 'loading' })
     setRevision((last) => last + 1)
   }
 
-  const runAction = async (host: GpuWorkspaceSummary, request: boolean): Promise<void> => {
+  const requestWorkspace = async (host: GpuWorkspaceSummary): Promise<void> => {
     if (loading || actionHost) return
     setActionHost(host.id)
     setActionError('')
     setConnection(null)
     try {
-      const result = await send(request ? 'gpu/workspace-request' : 'gpu/workspace-connection', {
-        hostId: host.id,
-      })
+      const result = await send('gpu/workspace-request', { hostId: host.id })
       if (!result.ok) {
         setActionError(result.error?.message || t('gpu.workspace.actionError'))
-      } else if (request) {
+      } else {
         setState({ status: 'loading' })
         setRevision((last) => last + 1)
-      } else {
-        const value = result.value as Partial<GpuConnection>
-        if (typeof value.command !== 'string') {
-          setActionError(t('gpu.workspace.actionError'))
-        } else {
-          setConnection({ hostId: host.id, command: value.command })
-        }
       }
     } catch {
       setActionError(t('gpu.workspace.actionError'))
@@ -170,23 +171,36 @@ export function GpuHostsPanel({
     }
   }
 
-  const toggleConnection = (host: GpuWorkspaceSummary): void => {
-    if (connection?.hostId === host.id) {
+  /**
+   * 展开 / 收起一台主机的面板。
+   *
+   * `ssh` 模式先写占位，再取命令（宿主现算 ssh-config）；回包只认**仍选中同一个面板**，
+   * 否则用户已经切走 / 关掉了，晚到的命令不该把它重新弹出来。
+   */
+  const toggleConnection = async (hostId: string, mode: ConnectionPanel['mode']): Promise<void> => {
+    if (connection?.hostId === hostId && connection.mode === mode) {
       setConnection(null)
       return
     }
-    void runAction(host, false)
+    const selected: ConnectionPanel = { hostId, mode }
+    setConnection(selected)
+    setCopyFeedback(null)
+    if (mode !== 'ssh') return
+    let outcome: NonNullable<Extract<ConnectionPanel, { mode: 'ssh' }>['outcome']>
+    try {
+      const result = await send('gpu/workspace-connection', { hostId })
+      outcome = result.ok
+        ? { command: (result.value as { command: string }).command }
+        : { error: result.error?.message || t('gpu.workspace.actionError') }
+    } catch {
+      outcome = { error: t('gpu.workspace.actionError') }
+    }
+    setConnection((current) => (current === selected ? { ...selected, outcome } : current))
   }
 
-  const toggleGuide = (hostId: string): void => {
-    setOpenGuides((current) => ({ ...current, [hostId]: !current[hostId] }))
-  }
-
-  const doCopy = async (id: string, text: string): Promise<void> => {
-    if (!(await copyToClipboard(text))) return
-    setCopied(id)
-    if (copyTimer.current) clearTimeout(copyTimer.current)
-    copyTimer.current = setTimeout(() => setCopied((current) => (current === id ? null : current)), 1800)
+  const copy = async (hostId: string, target: 'prompt' | 'ssh', text: string): Promise<void> => {
+    const ok = await copyToClipboard(text)
+    setCopyFeedback({ hostId, target, ok })
   }
 
   const status =
@@ -219,15 +233,21 @@ export function GpuHostsPanel({
       ) : null}
 
       {state.status === 'ready' && state.hosts.length > 0 ? (
-        <ul style={S.list}>
+        <ul style={S.list} role="list">
           {state.hosts.map((host) => {
             const ready = networkReady(host)
             const missingKey = host.workspaceStatus === 'ready' && !host.localIdentity
             const spec = gpuSpecText(host)
-            const guideOpen = Boolean(openGuides[host.id])
+            const selected = connection?.hostId === host.id ? connection : null
+            const guideOpen = selected?.mode === 'dsh'
+            const sshOpen = selected?.mode === 'ssh'
+            const sshOutcome = sshOpen ? selected.outcome : undefined
+            const copied =
+              copyFeedback?.ok === true && copyFeedback.hostId === host.id ? copyFeedback.target : null
             const prompt = t('gpu.workspace.example', { host: host.name })
-            const command = connection?.hostId === host.id ? connection.command : null
             const busy = actionHost === host.id
+            const guideId = `gpu-guide-${host.id}`
+            const sshId = `gpu-ssh-${host.id}`
 
             return (
               <li key={host.id} style={S.hostCard}>
@@ -238,7 +258,12 @@ export function GpuHostsPanel({
                   </div>
                   <div style={S.badges}>
                     <span
-                      style={{ ...S.pill, ...toneStyle(ready ? 'success' : host.networkAccess === 'account-mismatch' ? 'error' : 'warn') }}
+                      style={{
+                        ...S.pill,
+                        ...toneStyle(
+                          ready ? 'success' : host.networkAccess === 'account-mismatch' ? 'error' : 'warn',
+                        ),
+                      }}
                       title={t(`gpu.network.${host.networkAccess}`)}
                     >
                       {t(`gpu.networkBadge.${host.networkAccess}`)}
@@ -260,50 +285,59 @@ export function GpuHostsPanel({
                         missingKey ? 'gpu.workspace.keyMissing' : `gpu.workspace.${host.workspaceStatus}`,
                       )}
                     >
-                      {t(missingKey ? 'gpu.workspaceBadge.keyMissing' : `gpu.workspaceBadge.${host.workspaceStatus}`)}
+                      {t(
+                        missingKey
+                          ? 'gpu.workspaceBadge.keyMissing'
+                          : `gpu.workspaceBadge.${host.workspaceStatus}`,
+                      )}
                     </span>
                   </div>
                 </div>
 
-                <dl style={S.meta}>
-                  <div style={S.metaRow}>
-                    <dt style={S.metaLabel}>Tailscale IP</dt>
-                    <dd style={S.metaValue}>
-                      <code style={S.code}>{host.tailscaleIp}</code>
-                    </dd>
-                  </div>
-                  {host.tailscaleDnsName ? (
+                <div style={S.metaBlock}>
+                  <dl style={S.meta}>
                     <div style={S.metaRow}>
-                      <dt style={S.metaLabel}>MagicDNS</dt>
+                      <dt style={S.metaLabel}>Tailscale IP</dt>
                       <dd style={S.metaValue}>
-                        <code style={S.code}>{host.tailscaleDnsName}</code>
+                        <code style={S.code}>{host.tailscaleIp}</code>
                       </dd>
                     </div>
+                    {host.workspaceStatus === 'unsupported' ? (
+                      <>
+                        <div style={S.metaRow}>
+                          <dt style={S.metaLabel}>{t('gpu.sshUser')}</dt>
+                          <dd style={S.metaValue}>
+                            <code style={S.code}>{host.sshUsername}</code>
+                          </dd>
+                        </div>
+                        <div style={S.metaRow}>
+                          <dt style={S.metaLabel}>{t('gpu.sshPort')}</dt>
+                          <dd style={S.metaValue}>
+                            <code style={S.code}>{host.sshPort}</code>
+                          </dd>
+                        </div>
+                      </>
+                    ) : null}
+                  </dl>
+                  {/* 资源探测只对"现在就能用"的环境有意义；未开通时按钮点了也只会失败 */}
+                  {canUseHost(host) ? (
+                    <GpuUsagePanel hostId={host.id} hostName={host.name} send={send} t={t} />
                   ) : null}
-                  {host.workspaceStatus === 'unsupported' ? (
-                    <>
-                      <div style={S.metaRow}>
-                        <dt style={S.metaLabel}>{t('gpu.sshUser')}</dt>
-                        <dd style={S.metaValue}>
-                          <code style={S.code}>{host.sshUsername}</code>
-                        </dd>
-                      </div>
-                      <div style={S.metaRow}>
-                        <dt style={S.metaLabel}>{t('gpu.sshPort')}</dt>
-                        <dd style={S.metaValue}>
-                          <code style={S.code}>{host.sshPort}</code>
-                        </dd>
-                      </div>
-                    </>
-                  ) : null}
-                </dl>
+                </div>
 
                 {!ready ? (
-                  <p style={{ ...S.notice, ...toneStyle(host.networkAccess === 'account-mismatch' ? 'error' : 'warn') }}>
+                  <p
+                    style={{
+                      ...S.notice,
+                      ...toneStyle(host.networkAccess === 'account-mismatch' ? 'error' : 'warn'),
+                    }}
+                  >
                     {t(`gpu.network.${host.networkAccess}`)}
                   </p>
                 ) : null}
-                {missingKey ? <p style={{ ...S.notice, ...toneStyle('warn') }}>{t('gpu.workspace.keyMissing')}</p> : null}
+                {missingKey ? (
+                  <p style={{ ...S.notice, ...toneStyle('warn') }}>{t('gpu.workspace.keyMissing')}</p>
+                ) : null}
                 {host.workspaceStatus === 'requested' || host.workspaceStatus === 'unsupported' ? (
                   <p style={S.hint}>{t(`gpu.workspace.${host.workspaceStatus}`)}</p>
                 ) : null}
@@ -314,7 +348,7 @@ export function GpuHostsPanel({
                       type="button"
                       style={{ ...S.button, opacity: busy ? 0.55 : 1 }}
                       disabled={busy}
-                      onClick={() => void runAction(host, true)}
+                      onClick={() => void requestWorkspace(host)}
                     >
                       {t('gpu.workspace.request')}
                     </button>
@@ -329,62 +363,124 @@ export function GpuHostsPanel({
                         type="button"
                         style={S.guideToggle}
                         aria-expanded={guideOpen}
-                        onClick={() => toggleGuide(host.id)}
+                        aria-controls={guideId}
+                        onClick={() => void toggleConnection(host.id, 'dsh')}
                       >
                         <span>{t('gpu.workspace.dshTitle')}</span>
-                        <span style={{ ...S.tag, ...toneStyle('success') }}>{t('gpu.workspace.recommended')}</span>
+                        <span style={{ ...S.tag, ...toneStyle('success') }}>
+                          {t('gpu.workspace.recommended')}
+                        </span>
                         <span style={S.chevron}>{guideOpen ? '▾' : '▸'}</span>
                       </button>
                       <button
                         type="button"
-                        style={{ ...S.sshToggle, opacity: busy ? 0.55 : 1 }}
-                        disabled={busy}
-                        aria-expanded={command !== null}
-                        onClick={() => toggleConnection(host)}
+                        style={S.sshToggle}
+                        aria-expanded={sshOpen}
+                        aria-controls={sshId}
+                        onClick={() => void toggleConnection(host.id, 'ssh')}
                       >
-                        <span>{t(command === null ? 'gpu.workspace.connect' : 'gpu.workspace.hideConnection')}</span>
-                        <span style={{ ...S.tag, ...toneStyle('neutral') }}>{t('gpu.workspace.notRecommended')}</span>
+                        <span>
+                          {t(sshOpen ? 'gpu.workspace.hideConnection' : 'gpu.workspace.connect')}
+                        </span>
+                        <span style={{ ...S.tag, ...toneStyle('neutral') }}>
+                          {t('gpu.workspace.notRecommended')}
+                        </span>
                       </button>
                     </div>
 
-                    {guideOpen ? (
-                      <div style={S.guide}>
-                        <p style={S.hint}>{t('gpu.workspace.dshHint')}</p>
-                        <div style={S.promptBox}>
-                          <div style={S.promptHead}>
-                            <span style={S.promptLabel}>{t('gpu.workspace.exampleLabel')}</span>
-                            <span style={S.promptActions}>
-                              {onUsePrompt && draftEmpty ? (
-                                <button type="button" style={S.linkButton} onClick={() => onUsePrompt(prompt)}>
-                                  {t('gpu.workspace.usePrompt')}
+                    <div id={guideId} hidden={!guideOpen}>
+                      {guideOpen ? (
+                        <div style={S.guide}>
+                          <p style={S.hint}>{t('gpu.workspace.dshHint')}</p>
+                          <div style={S.promptBox}>
+                            <div style={S.promptHead}>
+                              <span style={S.promptLabel}>{t('gpu.workspace.exampleLabel')}</span>
+                              <span style={S.promptActions}>
+                                {onUsePrompt && draftEmpty ? (
+                                  <button
+                                    type="button"
+                                    style={S.linkButton}
+                                    onClick={() => onUsePrompt(prompt)}
+                                  >
+                                    {t('gpu.workspace.usePrompt')}
+                                  </button>
+                                ) : null}
+                                <button
+                                  type="button"
+                                  style={S.linkButton}
+                                  onClick={() => void copy(host.id, 'prompt', prompt)}
+                                >
+                                  {t(
+                                    copied === 'prompt'
+                                      ? 'gpu.workspace.copied'
+                                      : 'gpu.workspace.copyExample',
+                                  )}
                                 </button>
-                              ) : null}
+                              </span>
+                            </div>
+                            <blockquote style={S.quote}>{prompt}</blockquote>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div id={sshId} hidden={!sshOpen}>
+                      {sshOpen ? (
+                        sshOutcome === undefined ? (
+                          <p style={S.hint} role="status">
+                            {t('gpu.workspace.preparingConnection')}
+                          </p>
+                        ) : 'error' in sshOutcome ? (
+                          <p style={{ ...S.notice, ...toneStyle('error') }} role="alert">
+                            {sshOutcome.error}
+                          </p>
+                        ) : (
+                          <div style={S.commandPanel}>
+                            <div style={S.commandRow}>
+                              {/*
+                                点一下命令即复制，`user-select: all` 让手动拖选也只选中这一条
+                                —— 复制入口必须只产出命令本身，不带邻居字符。
+                              */}
+                              <pre style={S.pre}>
+                                <code
+                                  style={{ ...S.code, cursor: 'copy', userSelect: 'all' }}
+                                  title={t('gpu.workspace.clickToCopy')}
+                                  onClick={() => void copy(host.id, 'ssh', sshOutcome.command)}
+                                >
+                                  {sshOutcome.command}
+                                </code>
+                              </pre>
                               <button
                                 type="button"
-                                style={S.linkButton}
-                                onClick={() => void doCopy(host.id, prompt)}
+                                style={S.button}
+                                onClick={() => void copy(host.id, 'ssh', sshOutcome.command)}
                               >
-                                {t(copied === host.id ? 'gpu.workspace.copied' : 'gpu.workspace.copyExample')}
+                                {t(
+                                  copied === 'ssh'
+                                    ? 'gpu.workspace.copied'
+                                    : 'gpu.workspace.copyCommand',
+                                )}
                               </button>
-                            </span>
+                            </div>
+                            {copyFeedback && copyFeedback.hostId === host.id && copyFeedback.target === 'ssh' ? (
+                              <p
+                                style={{
+                                  ...S.hint,
+                                  ...toneStyle(copyFeedback.ok ? 'success' : 'error'),
+                                }}
+                                role="status"
+                              >
+                                {t(
+                                  copyFeedback.ok
+                                    ? 'gpu.workspace.commandCopied'
+                                    : 'gpu.workspace.commandCopyFailed',
+                                )}
+                              </p>
+                            ) : null}
                           </div>
-                          <blockquote style={S.quote}>{prompt}</blockquote>
-                        </div>
-                      </div>
-                    ) : null}
-
-                    {command !== null ? (
-                      <div style={S.commandRow}>
-                        <code style={{ ...S.code, ...S.command }}>{command}</code>
-                        <button
-                          type="button"
-                          style={S.linkButton}
-                          onClick={() => void doCopy(`${host.id}:cmd`, command)}
-                        >
-                          {t(copied === `${host.id}:cmd` ? 'gpu.workspace.copied' : 'gpu.workspace.copyCommand')}
-                        </button>
-                      </div>
-                    ) : null}
+                        )
+                      ) : null}
+                    </div>
                   </div>
                 ) : null}
               </li>
@@ -428,19 +524,34 @@ const S = {
     gap: '8px',
     background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
   },
-  hostHeader: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', flexWrap: 'wrap' as const },
+  hostHeader: {
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: '10px',
+    flexWrap: 'wrap' as const,
+  },
   hostIdentity: { display: 'flex', alignItems: 'baseline', gap: '8px', minWidth: 0 },
   hostName: { fontWeight: 600 as const, fontSize: '14px' },
   gpuSpec: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #5b6270)' },
   badges: { display: 'flex', gap: '6px', flexWrap: 'wrap' as const },
   pill: { fontSize: '11px', lineHeight: '18px', padding: '0 7px', borderRadius: '999px', border: '1px solid currentColor' },
+  metaBlock: {
+    display: 'flex',
+    flexDirection: 'column' as const,
+    gap: '8px',
+    padding: '10px 12px',
+    border: '1px solid var(--dsw-alias-border-l1, #f0f0f0)',
+    borderRadius: '10px',
+    background: 'var(--dsw-alias-bg-layer-2, #f6f7f9)',
+  },
   meta: { margin: 0, display: 'flex', flexDirection: 'column' as const, gap: '4px' },
   metaRow: { display: 'grid', gridTemplateColumns: 'max-content minmax(0, 1fr)', gap: '0 12px' },
   metaLabel: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #5b6270)' },
   metaValue: { margin: 0, minWidth: 0, overflowWrap: 'anywhere' as const },
   code: { fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: '12px' },
   notice: { margin: 0, fontSize: '12px' },
-  hint: { fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #5b6270)' },
+  hint: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-secondary, #5b6270)' },
   footer: { display: 'flex', flexDirection: 'column' as const, gap: '8px' },
   actionBar: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const },
   button: {
@@ -504,6 +615,15 @@ const S = {
     padding: 0,
   },
   quote: { margin: 0, fontSize: '12px', color: 'var(--dsw-alias-label-primary, #0f1115)' },
-  commandRow: { display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' as const },
-  command: { padding: '3px 6px', borderRadius: '6px', background: 'var(--dsw-alias-bg-layer-2, #f6f7f9)' },
+  commandPanel: { display: 'flex', flexDirection: 'column' as const, gap: '6px' },
+  commandRow: { display: 'flex', alignItems: 'flex-start', gap: '8px', flexWrap: 'wrap' as const },
+  pre: {
+    margin: 0,
+    padding: '6px 8px',
+    borderRadius: '8px',
+    background: 'var(--dsw-alias-bg-layer-2, #f6f7f9)',
+    border: '1px solid var(--dsw-alias-border-l1, #f0f0f0)',
+    maxWidth: '100%',
+    overflowWrap: 'anywhere' as const,
+  },
 } satisfies Record<string, React.CSSProperties>

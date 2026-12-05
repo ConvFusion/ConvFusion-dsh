@@ -145,7 +145,17 @@ function fingerprintOf(publicKey) {
   return `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/, '')}`
 }
 
-const access = (action, hostId) => GPU.gpuWorkspaceAccess(CONFIG, ENV, { fetchImpl }, action, hostId)
+const USAGE = {
+  cpuPercent: 12.5,
+  memory: { usedMiB: 5120, totalMiB: 65536 },
+  gpus: [
+    { index: 0, utilizationPercent: 55, memory: { usedMiB: 10240, totalMiB: 24576 } },
+    { index: 1, utilizationPercent: null, memory: null },
+  ],
+}
+/** 默认注入假探测：activity 会顺带探测资源，绝不能真的去 spawn ssh。 */
+const access = (action, hostId, probeUsage = async () => USAGE) =>
+  GPU.gpuWorkspaceAccess(CONFIG, ENV, { fetchImpl, probeUsage }, action, hostId)
 const BASE = CFG.resolveServerUrl(CONFIG, ENV).url
 const IDENTITY_DIR = GPU.identityDirectory(ENV, BASE, ACCOUNT_ID)
 
@@ -308,7 +318,7 @@ console.log('\n[4] connection：SSH 配置与边界')
   const sshConfig = readFileSync(conn.configPath, 'utf8')
   for (const line of [
     `Host ${conn.alias}`,
-    '  HostName gpu-b.tail1234.ts.net',
+    '  HostName 100.101.102.103',
     '  Port 2222',
     '  User research',
     '  IdentitiesOnly yes',
@@ -321,6 +331,10 @@ console.log('\n[4] connection：SSH 配置与边界')
   ]) {
     assert(sshConfig.includes(`${line}\n`), `ssh-config 含 ${line.trim()}`)
   }
+  assert(
+    !sshConfig.includes('gpu-b.tail1234.ts.net'),
+    'SSH 直连只用 Tailscale IP（MagicDNS 名不参与连接）',
+  )
   assert(sshConfig.includes('UserKnownHostsFile "'), 'known_hosts 指向本目录（不用全局文件）')
   const knownHosts = readFileSync(join(IDENTITY_DIR, 'workspaces', WORKSPACE_ID, 'known_hosts'), 'utf8')
   assertEq(knownHosts, `${conn.alias} ${localPub}\n`, 'known_hosts 用服务器给的主机公钥做 pin')
@@ -340,24 +354,46 @@ console.log('\n[4] connection：SSH 配置与边界')
 /* ════════════════════════════════════════════════════════════════════════
  * 5. activity：透传与"查不到 = unknown"
  * ════════════════════════════════════════════════════════════════════════ */
-console.log('\n[5] activity：占用查询')
+console.log('\n[5] activity / usage：占用与资源')
 {
   const ready = server.hosts[2]
   server.activity = 'busy'
   const busy = await access('activity', ready.id)
   assertEq(busy.value?.status, 'busy', 'busy 原样透传（启动前要问用户）')
+  assertEq(busy.value?.usage, USAGE, 'activity 同时带回资源快照（CPU/内存/每卡）')
   server.activity = 'idle'
   const idle = await access('activity', ready.id)
   assertEq(idle.value?.status, 'idle', 'idle 原样透传（只是点观察）')
   server.activity500 = true
   const unknown = await access('activity', ready.id)
   assertEq(unknown.value?.status, 'unknown', '服务器 500 → unknown（不假装空闲/繁忙）')
+  assertEq(unknown.value?.usage, USAGE, '占用查不到时资源快照仍返回（两个来源互不拖累）')
   server.activity500 = false
 
   const notReady = await access('activity', server.hosts[1].id)
   assertEq(notReady.error?.code, 'gpu-workspace-pending', '环境没开通时 activity 不猜测')
   const badHost = await access('connection', 'not-a-uuid')
   assertEq(badHost.error?.code, 'gpu-host-missing', '非法 hostId → gpu-host-missing')
+
+  // 单独探测资源（设置页/浮层的【探测资源】按钮）
+  const usage = await access('usage', ready.id)
+  assertEq(usage.ok, true, 'usage 动作成功')
+  assertEq(usage.value, USAGE, 'usage 返回快照')
+  const noUsage = await access('usage', ready.id, async () => null)
+  assertEq(noUsage.error?.code, 'gpu-usage-unavailable', '探测不到 → gpu-usage-unavailable（不画 0）')
+  const thrown = await access('usage', ready.id, async () => {
+    throw new Error('ssh failed')
+  })
+  assertEq(thrown.error?.code, 'gpu-usage-unavailable', '探测抛错也按"不可用"处理，不炸调用方')
+
+  // 环境信息不合法时：activity 仍给占用状态，usage 置 null
+  const savedPort = ready.workspace.ssh_port
+  ready.workspace.ssh_port = 80
+  server.activity = 'busy'
+  const invalidActivity = await access('activity', ready.id)
+  assertEq(invalidActivity.value?.status, 'busy', 'SSH 信息不合法不妨碍占用状态')
+  assertEq(invalidActivity.value?.usage, null, 'SSH 信息不合法 → usage null（不探测）')
+  ready.workspace.ssh_port = savedPort
 }
 
 /* ════════════════════════════════════════════════════════════════════════
@@ -372,6 +408,7 @@ console.log('\n[6] RPC：四个端点')
     fetchImpl,
     env: ENV,
     version: '0.0.0-test',
+    probeGpuUsage: async () => USAGE,
   })
   const call = (endpoint, payload = {}) => handler(endpoint, payload)
 
@@ -391,6 +428,21 @@ console.log('\n[6] RPC：四个端点')
 
   const activity = await call('gpu/workspace-activity', { hostId: server.hosts[2].id })
   assertEq(activity.ok, true, 'gpu/workspace-activity 成功')
+  assertEq(activity.value.usage, USAGE, 'gpu/workspace-activity 带回资源快照')
+
+  const usage = await call('gpu/workspace-usage', { hostId: server.hosts[2].id })
+  assertEq(usage.ok, true, 'gpu/workspace-usage 成功（设置页【探测资源】的通道）')
+  assertEq(usage.value, USAGE, 'usage 回执是快照')
+
+  const handlerNoProbe = RPC.createSettingsRpcHandler({
+    getConfig: () => CONFIG,
+    store,
+    fetchImpl,
+    env: ENV,
+    probeGpuUsage: async () => null,
+  })
+  const usageUnavailable = await handlerNoProbe('gpu/workspace-usage', { hostId: server.hosts[2].id })
+  assertEq(usageUnavailable.error?.code, 'gpu-usage-unavailable', '探测不到 → 错误码透传到界面')
 
   server.hosts404 = true
   const unsupported = await call('gpu/workspaces')
@@ -463,6 +515,7 @@ console.log('\n[7] 工具：research_gpu_hosts')
     getConfig: () => CONFIG,
     env: ENV,
     net: { fetchImpl },
+    probeUsage: async () => USAGE,
   })
   const gpuTool = tools.find((t) => t.name === TOOLS.GPU_TOOL)
   assert(gpuTool !== undefined, 'defineResearchTools 注册了 GPU 工具')
@@ -482,9 +535,20 @@ console.log('\n[7] 工具：research_gpu_hosts')
   assertEq(connection.remote_workspace, '/workspace', '返回远端目录')
   assert(!JSON.stringify(connection).includes('PRIVATE KEY'), '工具返回值不含私钥')
 
+  const rendered = gpuTool.output.render({}, connection).map((part) => part.text).join('\n')
+  assert(
+    rendered.split('\n').includes(connection.ssh_argv.join(' ')),
+    '聊天卡片里命令单独占一行（复制时不会带主机名前缀）',
+  )
+
   const activity = await gpuTool.execute({ action: 'activity', host_id: server.hosts[2].id })
   assertEq(activity.status, 'busy', 'activity 透传 busy')
+  assertEq(activity.usage, USAGE, '工具 activity 带回资源快照')
   assert(/another workload|wait/i.test(String(activity.note)), 'busy 时提示"先问用户"（不是自己开跑）')
+  const activityText = gpuTool.output.render({}, activity).map((part) => part.text).join('\n')
+  assert(/CPU 12\.5%/.test(activityText), '工具卡片汇总 CPU 利用率')
+  assert(/GPU 0: util 55%/.test(activityText), '工具卡片汇总每卡利用率')
+  assert(/GPU 1: utilization unavailable/.test(activityText), '读不到的指标写"不可用"，不写 0')
 
   const missingId = await gpuTool.execute({ action: 'connection' })
   assertEq(missingId.ok, false, 'connection 缺 host_id → 失败（不猜一台）')
@@ -502,12 +566,57 @@ console.log('\n[7] 工具：research_gpu_hosts')
 }
 
 /* ════════════════════════════════════════════════════════════════════════
+ * 7b. 资源快照解析（纯函数）
+ * ════════════════════════════════════════════════════════════════════════ */
+console.log('\n[7b] 资源快照解析')
+{
+  const USAGE_MOD = await import(lib('gpu-usage.js'))
+  const valid = USAGE_MOD.parseGpuUsageOutput(
+    JSON.stringify({
+      cpuPercent: 25.5,
+      memory: { usedMiB: 1024, totalMiB: 2048 },
+      gpus: [{ index: 0, utilizationPercent: 90, memory: { usedMiB: 100, totalMiB: 200 } }],
+    }),
+  )
+  assertEq(valid.cpuPercent, 25.5, 'cpuPercent 解析')
+  assertEq(valid.memory, { usedMiB: 1024, totalMiB: 2048 }, '内存解析')
+  assertEq(valid.gpus[0].utilizationPercent, 90, 'GPU 利用率解析')
+
+  assertEq(USAGE_MOD.parseGpuUsageOutput('not json'), null, '非 JSON → null（整份不可用）')
+  assertEq(
+    USAGE_MOD.parseGpuUsageOutput(JSON.stringify({ cpuPercent: null, memory: null, gpus: [] })),
+    null,
+    '三项全空 → null（不是一份 0 用量）',
+  )
+
+  const bounded = USAGE_MOD.parseGpuUsageOutput(
+    JSON.stringify({
+      cpuPercent: 140,
+      memory: { usedMiB: 4096, totalMiB: 1024 },
+      gpus: [
+        { index: 0, utilizationPercent: -5, memory: { usedMiB: 0, totalMiB: 0 } },
+        { index: 0, utilizationPercent: 40, memory: { usedMiB: 10, totalMiB: 20 } },
+        { index: 'x', utilizationPercent: 10 },
+      ],
+    }),
+  )
+  assertEq(bounded.cpuPercent, null, '越界百分比 → null')
+  assertEq(bounded.memory, null, 'used > total → null')
+  assertEq(bounded.gpus.length, 1, '非法 index 被丢掉；重复 index 合并')
+  assertEq(bounded.gpus[0].utilizationPercent, 40, '重复 index 以后出现的为准')
+
+  // 探测失败时不 spawn 真 ssh：probeGpuUsage 本身要经真实连接，这里只测解析
+  assertEq(typeof USAGE_MOD.probeGpuUsage, 'function', 'probeGpuUsage 导出（默认实现）')
+}
+
+/* ════════════════════════════════════════════════════════════════════════
  * 8. 客户端静态边界
  * ════════════════════════════════════════════════════════════════════════ */
 console.log('\n[8] 客户端：tab 注册与静态边界')
 {
   const bundle = readFileSync(join(PKG, 'lib', 'client.js'), 'utf8')
   const panelSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-panel.tsx'), 'utf8')
+  const usageSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-usage-panel.tsx'), 'utf8')
   const viewSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-view.tsx'), 'utf8')
   const buttonSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-button.tsx'), 'utf8')
   const settingsSrc = readFileSync(join(PKG, 'src', 'client', 'settings.tsx'), 'utf8')
@@ -541,7 +650,16 @@ console.log('\n[8] 客户端：tab 注册与静态边界')
   const zhKeys = Object.keys(zh).filter((k) => k.startsWith('gpu.'))
   const enKeys = Object.keys(en).filter((k) => k.startsWith('gpu.'))
   assertEq(zhKeys.sort(), enKeys.sort(), `中英 gpu.* key 完全一致（${zhKeys.length} 个）`)
-  for (const key of ['gpu.name', 'gpu.title', 'gpu.workspace.request', 'gpu.workspace.dshTitle', 'gpu.network.pending']) {
+  for (const key of [
+    'gpu.name',
+    'gpu.title',
+    'gpu.workspace.request',
+    'gpu.workspace.dshTitle',
+    'gpu.network.pending',
+    'gpu.usage.probe',
+    'gpu.usage.unavailable',
+    'gpu.workspace.commandCopyFailed',
+  ]) {
     assert(key in zh && key in en, `${key} 有中英翻译`)
   }
   assertEq(zh['gpu.name'], 'GPU 主机', 'tab 中文名 = GPU 主机')

@@ -162,8 +162,10 @@ import {
 } from './diagram/index.js'
 import {
   COLUMN_WIDTH_PT as SCHEMATIC_COLUMN_PT,
+  FULL_WIDTH_PT as SCHEMATIC_FULL_WIDTH_PT,
   MIN_LEGIBLE_PT,
   renderSchematic,
+  schematicPayloadError,
 } from './schematic/index.js'
 import {
   listTopicChanges,
@@ -177,8 +179,10 @@ import {
   annotateDecisionAssist,
   createDecisionAssistant,
 } from './decision-assist.js'
+import type { GpuUsageSnapshot } from '../client/gpu-host-types.js'
 import type { Config } from '../config.js'
 import { gpuWorkspaceAccess } from '../gpu.js'
+import type { ProbeGpuUsage } from '../gpu-usage.js'
 import type { ServerRequestOptions } from '../server-client.js'
 import { researchWorkName } from './work-name.js'
 import {
@@ -235,6 +239,8 @@ export interface GpuToolDeps {
   getConfig: () => Partial<Config>
   env?: NodeJS.ProcessEnv
   net?: ServerRequestOptions
+  /** 资源探测实现（测试注入；缺省 = 经 ssh-config 进容器读 /proc 与 nvidia-smi）。 */
+  probeUsage?: ProbeGpuUsage
 }
 
 /** 决策辅助依赖（缺省 = 该宿主未接线，工具恒返回 `skipped/disabled`）。 */
@@ -2727,23 +2733,30 @@ export function defineResearchTools(
   const schematicTool = defineTool({
     name: SCHEMATIC_TOOL,
     description:
-      'Draw a publication **schematic** in the team\'s fixed style (white boxes, near-black border, ' +
-      'bold title + grey description, small rounding) with programmatic geometry checks. ' +
-      'You decide *what* to draw (nodes / edges / note); the renderer decides *how* — never hand-write ' +
-      'SVG or matplotlib.\n' +
+      'Draw a publication **schematic** in the team\'s fixed style with programmatic geometry checks. ' +
+      'The default **soft** preset matches the lab architecture look (tinted `#f7f8fa` boxes, thin ' +
+      '`#d7dee5` border, navy `#244f78` open-V connectors, rounded elbows, single-line 9 pt labels, ' +
+      'line icons); `style: {"preset": "wire"}` keeps the pre-v0.8.1 white-box / near-black / ' +
+      'bold-title style. ' +
+      'You decide *what* to draw (nodes / panels / edges / annotations); the renderer decides *how* — ' +
+      'never hand-write SVG or matplotlib.\n' +
       'Why this tool rather than `research_diagram`: the drawing implementation ships with the plugin ' +
       '(`assets/figures_kit/`), so every workspace uses one style, and every figure is checked before ' +
       'it is delivered (text inside its box, no two text runs overlapping, no two boxes overlapping, ' +
-      'no edge crossing a non-endpoint box).\n' +
-      'Inputs: `nodes[]` on a grid (`col`/`row` are 1-based; `label` is the bold title, `desc` the grey ' +
-      'line; `role` = normal | accent | reject | muted), `edges[]` (`route`: auto | v | down | back | over | ' +
-      'rowgap | outer | points), optional `note`.\n' +
+      'no edge crossing a non-endpoint box, and no annotation/caption sitting on a box or a ' +
+      'connector).\n' +
+      'Inputs: `nodes[]` on a grid (`col`/`row` are 1-based; `label`, optional `desc`, `role` = ' +
+      'normal | accent | reject | muted, optional `icon`), `edges[]` (`route`: auto | v | down | back | ' +
+      'over | rowgap | outer | bus | points), optional `note`, `annotations[]`.\n' +
       'For a **swimlane** figure, declare `lanes[]` (`{id, label}`) and give each box `nodes[].lane`: the ' +
       'lane rectangle and height are computed from the measured size of its member boxes and the canvas ' +
       'height follows from the content, so never pass coordinates. Boxes without `lane` form the bottom ' +
       'belt (e.g. one wide summary box, via `nodes[].width`). See ' +
-      '`assets/figures_kit/examples/lanes_feedback.json` for a complete worked example (two lanes, four ' +
-      'boxes per lane, two feedback loops).\n' +
+      '`assets/figures_kit/examples/lanes_feedback.json` for a swimlane example, and ' +
+      '`assets/figures_kit/examples/panels_architecture.json` for the rich two-panel example (branch + ' +
+      'merge `bus`, icons, annotations). ' +
+      'For a **panel** figure declare `panels[]` (each with its own nodes/edges) instead of top-level ' +
+      '`nodes`; the per-panel `label` becomes the `(a)`/`(b)` sub-caption.\n' +
       'Lane-aware routing: `rowgap` crosses the gap between lanes and enters the target top (it leaves the ' +
       'side that faces the target, and honours `enterOffset`); `outer` runs outside the lane stack and ' +
       'returns along a feedback belt above the top lane (`side`: left/right, `belt`: 0/1 so two loops stay ' +
@@ -2766,14 +2779,46 @@ export function defineResearchTools(
         type: 'array',
         description:
           'Boxes, in reading order. `col`/`row` are 1-based indices into `cols`/`rows` (ignored for a node that ' +
-          'declares `lane`: its row comes from the lane layout). `label` is the bold title, `desc` the grey line ' +
-          'under it; keep both short. Optional `lane` = the lane id this box belongs to, `width` (inches) for a ' +
-          'wide box, `x` (inches) to place it by absolute centre instead of `col`, `role` = normal | accent | reject.',
+          'declares `lane`: its row comes from the lane layout). `label` is the box text, `desc` an optional ' +
+          'second grey line; keep both short. Optional `icon` = a line icon drawn in a left gutter ' +
+          '(`document`, `list`, `search`, `database`, `table`, `network`, `layers`, `pack`, `clock`, ' +
+          '`lock`, `chart`, `code`, `shield`, `check`, `person`, `state`, `link`, `execute`, `resolve`, ' +
+          '`branch`; an unknown name is an error, never a blank box). Optional `lane` = the lane id this box ' +
+          'belongs to, `width` (inches) for a wide box, `x` (inches) to place it by absolute centre instead of ' +
+          '`col`, `role` = normal | accent | reject | muted | accent2.',
         items: {
           type: 'object',
           additionalProperties: true,
           description: 'One box.',
         },
+      },
+      panels: {
+        type: 'array',
+        description:
+          'Split the canvas into labelled sub-figures. Each panel: `{label: "(a)", nodes, edges, width?, ' +
+          'cols?, rows?, nodeWidth?, margin?, note?, annotations?}`. Widths are computed (give `width` in inches ' +
+          'to fix one panel, the rest share the leftover); the group is centred, a light separator is drawn ' +
+          'between panels and the `label` is set under each. Omit `cols`/`rows` and they are derived evenly from ' +
+          'the maximum `col`/`row` index. `x` inside a panel is panel-local inches. Panels cannot contain ' +
+          '`lanes`, and an edge may not cross panels. A two-panel default canvas is `[7.16, 3.3]`.',
+        items: { type: 'object', additionalProperties: true, description: 'One panel.' },
+      },
+      annotations: {
+        type: 'array',
+        description:
+          'Grey text outside the flow (e.g. "zero labels", "cost: B"): `{text, at: nodeId, side: below | ' +
+          'above | left | right, dx?, dy?, gap?, leader?: boolean, pt?, color?}`, or absolute `{x, y}`. ' +
+          'A label must not sit on a connector or on another label; offset it with `dx`/`dy` or put it on a ' +
+          'side the edge does not leave from.',
+        items: { type: 'object', additionalProperties: true, description: 'One annotation.' },
+      },
+      style: {
+        type: 'object',
+        description:
+          'Visual style: `{preset: "soft" | "wire"}` (default soft) plus optional overrides — `boxFill`, ' +
+          '`boxEdge`, `boxLw`, `rounding`, `labelPt`, `descPt`, `labelWeight`, `text`, `muted`, `connector`, ' +
+          '`connectorLw`, `arrow`, `arrowScale`, `corner`, `icon`, `family`, `roles`.',
+        additionalProperties: true,
       },
       lanes: {
         type: 'array',
@@ -2792,14 +2837,18 @@ export function defineResearchTools(
           'Connections between declared node ids. `route`: auto (default) | v (vertical, for stacked boxes) | ' +
           'down | back | over (feedback along the top) | rowgap (cross the gap between lanes, entering the target ' +
           'top; needs `lanes`) | outer (outside corridor plus a feedback belt above the top lane; needs `lanes`, ' +
-          'take `side`: left/right and `belt`: 0/1 so two loops do not overlap) | points (explicit waypoints in ' +
-          'inches, an escape hatch). Optional `enterOffset` (inches, shifts where a `rowgap` edge enters), ' +
-          '`ls` ("-" | "dashed" | "dotted"), `role` = normal | accent | reject.',
+          'take `side`: left/right and `belt`: 0/1 so two loops do not overlap) | bus (branch: `from` one id, ' +
+          '`to` an array; merge: `from` an array, `to` one id — shared trunk, arrowheads only where the flow ' +
+          'enters a box; optional `axis`: "v"|"h", `at`: 0-1 trunk position, `trunk`: inches) | points (explicit ' +
+          'waypoints in inches, an escape hatch). Optional `enterOffset` (inches, shifts where a `rowgap` edge ' +
+          'enters), `ls` ("-" | "dashed" | "dotted"), `role` = normal | accent | reject.',
         items: { type: 'object', additionalProperties: true, description: 'One connection.' },
       },
       size: {
         type: 'array',
-        description: 'Canvas size in inches [width, height]. Default [3.45, 1.9] (single IEEE column, aspect 1.8).',
+        description:
+          'Canvas size in inches [width, height]. Default [3.45, 1.9] (single IEEE column, aspect 1.8); ' +
+          'panel figures default [7.16, 3.3] (full width, aspect ~2.1).',
         items: { type: 'number' },
       },
       cols: {
@@ -2822,7 +2871,9 @@ export function defineResearchTools(
       note: { type: 'string', description: 'One optional grey line of text under the flow.' },
       column_width_pt: {
         type: 'number',
-        description: 'Width the figure will be drawn at in the paper in pt (252 = IEEE single column, 516 = full width). Default 252.',
+        description:
+          'Width the figure will be drawn at in the paper in pt (252 = IEEE single column, 516 = full width). ' +
+          'Default 252, or 516 when `panels` is used (a panel figure is a full-width float).',
       },
     },
     output: {
@@ -2853,7 +2904,9 @@ export function defineResearchTools(
       const nameResult = sanitizeDiagramName(a.name)
       if (!nameResult.ok) return fail(nameResult.error)
       const name = nameResult.name
-      if (!Array.isArray(a.nodes) || a.nodes.length === 0) return fail('`nodes` must be a non-empty array.')
+      // 分栏图没有顶层 nodes —— 每个 panels[] 自己带 nodes；两者至少要有一个
+      const payloadError = schematicPayloadError(a)
+      if (payloadError) return fail(payloadError)
 
       const paths = diagramPaths(ws, paperId, name)
       const spec: Record<string, unknown> = {
@@ -2865,10 +2918,15 @@ export function defineResearchTools(
       }
       // 全宽图必须按调用者给的实际版面宽度判读性（曾写死单栏 252pt，
       // 于是 width=\\textwidth 的图被误报 TOO SMALL）。
+      // 分栏图的画布默认就是整幅宽（7.16 in）；按单栏 252pt 判读性会把一张正常的
+      // 全宽图误报成 TOO SMALL，进而诱导 agent 去拆图/缩字。调用者显式给了就听调用者的。
+      const defaultColumnPt = Array.isArray(a.panels) && a.panels.length > 0
+        ? SCHEMATIC_FULL_WIDTH_PT
+        : SCHEMATIC_COLUMN_PT
       const columnWidthPt =
         typeof a.column_width_pt === 'number' && a.column_width_pt > 0
           ? a.column_width_pt
-          : SCHEMATIC_COLUMN_PT
+          : defaultColumnPt
       const result = renderSchematic({ spec, targetWidthPt: columnWidthPt })
       if (!result.ok) return fail(result.error ?? 'schematic render failed', { tried: result.tried })
       return losslessJson({
@@ -3695,6 +3753,24 @@ export function defineResearchTools(
     },
   })
 
+/** GPU 资源快照 → 几行可读文本（工具卡片用；`null` = 整份读不到，不是 0）。 */
+function usageLines(usage: GpuUsageSnapshot | null | undefined): string[] {
+  if (!usage) return ['Resource usage: unavailable (Docker workspace unreachable or metrics missing).']
+  const gib = (mib: number): string => `${(mib / 1024).toFixed(1)} GiB`
+  const lines: string[] = []
+  const host: string[] = []
+  if (usage.cpuPercent !== null) host.push(`CPU ${usage.cpuPercent}%`)
+  if (usage.memory) host.push(`RAM ${gib(usage.memory.usedMiB)} / ${gib(usage.memory.totalMiB)}`)
+  if (host.length > 0) lines.push(host.join(' · '))
+  for (const gpu of usage.gpus) {
+    const utilization = gpu.utilizationPercent === null ? 'utilization unavailable' : `util ${gpu.utilizationPercent}%`
+    const vram = gpu.memory ? `VRAM ${gib(gpu.memory.usedMiB)} / ${gib(gpu.memory.totalMiB)}` : 'VRAM unavailable'
+    lines.push(`GPU ${gpu.index}: ${utilization} · ${vram}`)
+  }
+  if (usage.gpus.length === 0) lines.push('GPU metrics: unavailable')
+  return lines
+}
+
   /* ── GPU 主机（账号已分配的算力）────────────────────────────────────── */
   const gpuTool = defineTool({
     name: GPU_TOOL,
@@ -3709,11 +3785,15 @@ export function defineResearchTools(
       '- `connection`: for a host with `workspaceStatus: "ready"`, `localIdentity: true` and ' +
       '`networkAccess` existing/accepted, returns `ssh_argv` (use it verbatim with the native shell, ' +
       'host key verification pinned) and `remote_workspace` (the container experiment directory).\n' +
-      '- `activity`: point-in-time GPU usage (`busy` / `idle` / `unknown`).\n' +
-      'Before launching any GPU workload, call `activity` with the chosen host id. If it reports ' +
-      '`busy`, say another workload is using the host and ask the user before launching (running ' +
-      'concurrently in your own container is allowed). `unknown` means usage could not be verified — ' +
-      'say so instead of assuming idle. `idle` is a point-in-time observation.\n' +
+      '- `activity`: point-in-time shared GPU workload status (`busy` / `idle` / `unknown`) plus, ' +
+      'through the assigned Docker workspace SSH connection, a snapshot of CPU, RAM and each visible ' +
+      'GPU\'s utilization and VRAM. Missing metrics are unavailable (null), never zero.\n' +
+      'Use `activity` for on-demand resource checks and immediately before launching any GPU ' +
+      'workload. Summarize the snapshot when the user asks about usage. If it reports `busy`, say ' +
+      'another workload is using the host and ask the user before launching (running concurrently in ' +
+      'your own container is allowed). If `status` is `unknown` or the call fails, say that shared ' +
+      'GPU workload activity could not be verified instead of assuming idle. `idle` is a ' +
+      'point-in-time observation.\n' +
       'Execution discipline: keep host key verification enabled; upload only files authorized for ' +
       'remote execution; run a small GPU check before a long training run; retain the exact ' +
       'environment, logs and results; stop only processes that belong to the current experiment. ' +
@@ -3749,6 +3829,11 @@ export function defineResearchTools(
           remote_workspace?: string
           ssh_argv?: string[]
           status?: string
+          usage?: {
+            cpuPercent: number | null
+            memory: { usedMiB: number; totalMiB: number } | null
+            gpus: Array<{ index: number; utilizationPercent: number | null; memory: { usedMiB: number; totalMiB: number } | null }>
+          } | null
         }
         if (v.ok === false) {
           return [{ type: 'text' as const, text: `GPU host request failed: ${v.error ?? 'unknown error'}${v.code ? ` (${v.code})` : ''}` }]
@@ -3762,9 +3847,19 @@ export function defineResearchTools(
           return [{ type: 'text' as const, text: rows.join('\n') }]
         }
         if (v.ssh_argv) {
-          return [{ type: 'text' as const, text: `${v.host_name ?? 'GPU host'}: ${v.ssh_argv.join(' ')}\nRemote workspace: ${v.remote_workspace ?? '/workspace'}` }]
+          /*
+           * 命令**单独占一行**：用户会复制这一行去终端执行。把它和主机名拼在同一行
+           * （`host: ssh …`）时，复制很容易带上前缀；2026-12 实测用户复制出别名尾部多两个
+           * 字符，ssh 匹配不到 ssh-config 的 Host，被本机代理接走后报
+           * 「Connection closed by 127.0.0.1 port 7897」。
+           */
+          return [{
+            type: 'text' as const,
+            text: `${v.host_name ?? 'GPU host'}\n${v.ssh_argv.join(' ')}\nRemote workspace: ${v.remote_workspace ?? '/workspace'}`,
+          }]
         }
-        return [{ type: 'text' as const, text: `GPU status: ${v.status ?? 'unknown'} (point-in-time)` }]
+        const statusLine = `GPU status: ${v.status ?? 'unknown'} (point-in-time)`
+        return [{ type: 'text' as const, text: [statusLine, ...usageLines(v.usage)].join('\n') }]
       },
     },
     isConcurrencySafe: () => true,
@@ -3780,7 +3875,7 @@ export function defineResearchTools(
       const result = await gpuWorkspaceAccess(
         gpuDeps.getConfig(),
         gpuDeps.env ?? process.env,
-        gpuDeps.net ?? {},
+        { ...(gpuDeps.net ?? {}), ...(gpuDeps.probeUsage ? { probeUsage: gpuDeps.probeUsage } : {}) },
         action,
         hostId,
       )
@@ -3798,16 +3893,17 @@ export function defineResearchTools(
         return losslessJson({ ok: true, hosts }) as unknown as Record<string, JsonValue>
       }
       if (action === 'activity') {
-        const status = (result.value as { status: string }).status
+        const value = result.value as { status: string; usage: GpuUsageSnapshot | null }
         return losslessJson({
           ok: true,
-          status,
+          status: value.status,
+          usage: value.usage,
           note:
-            status === 'busy'
+            value.status === 'busy'
               ? 'Another workload is using this host. Tell the user and wait for their decision before launching.'
-              : status === 'idle'
+              : value.status === 'idle'
                 ? 'Point-in-time observation; it does not guarantee the host stays free.'
-                : 'Usage could not be verified. Say so instead of assuming idle.',
+                : 'Shared workload activity could not be verified. Say so instead of assuming idle.',
         }) as unknown as Record<string, JsonValue>
       }
       const connection = result.value as {

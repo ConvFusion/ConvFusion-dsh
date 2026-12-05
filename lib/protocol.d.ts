@@ -240,8 +240,9 @@
  *
  * - `35`：**GPU 资源连接**（对齐 Codex 客户端的 GPU 主机功能）。
  *   · 新增 **`gpu/workspaces` / `gpu/workspace-request` / `gpu/workspace-connection` /
- *     `gpu/workspace-activity`** 四个端点（服务器 `/api/v1/gpu/hosts` 的宿主侧封装：
- *     本机密钥、ssh-config、known_hosts 都在宿主落盘）；
+ *     `gpu/workspace-activity` / `gpu/workspace-usage`** 五个端点（服务器
+ *     `/api/v1/gpu/hosts` 的宿主侧封装：本机密钥、ssh-config、known_hosts 都在宿主落盘；
+ *     `workspace-usage` 经 ssh-config 进容器只读 CPU/内存/每卡利用率与显存）；
  *   · 新增**第三个会话 Tab**「GPU 主机」（`conversation.view`，order 21）：
  *     主机摘要、Docker 实验环境申请、可执行 SSH 命令、Agent 使用指引；
  *   · 新增工具 **`research_gpu_hosts`**（list / connection / activity）。

@@ -86,6 +86,7 @@ import {
   serverAddressKey,
 } from './config.js'
 import { gpuWorkspaceAccess, type GpuAction } from './gpu.js'
+import type { ProbeGpuUsage } from './gpu-usage.js'
 import { HOST_PROTOCOL, HOST_PROTOCOL_FIELD } from './protocol.js'
 import type { SkillCustomizationStore } from './research/skill-customization.js'
 import type { PaidBriefStore } from './research/paid-briefs.js'
@@ -208,6 +209,7 @@ const GPU_ENDPOINT_ACTIONS: Record<string, GpuAction> = {
   'gpu/workspace-request': 'request',
   'gpu/workspace-connection': 'connection',
   'gpu/workspace-activity': 'activity',
+  'gpu/workspace-usage': 'usage',
 }
 
 /**
@@ -885,6 +887,12 @@ export interface SettingsRpcDeps {
   version?: string
   /** 环境变量（测试注入；缺省 `process.env`）。 */
   env?: NodeJS.ProcessEnv
+  /**
+   * GPU 资源探测实现（测试注入；缺省 = 经 ssh-config 连进容器读 /proc 与 nvidia-smi）。
+   *
+   * 探测需要真实 SSH，离线自检用它换成假快照；生产路径永远走默认实现。
+   */
+  probeGpuUsage?: ProbeGpuUsage
   /**
    * 「这一项简报已经买过」的本地记录（`paid-briefs.ts`）。
    *
@@ -2074,11 +2082,21 @@ export function createSettingsRpcHandler(
         case 'gpu/workspaces':
         case 'gpu/workspace-request':
         case 'gpu/workspace-connection':
-        case 'gpu/workspace-activity': {
+        case 'gpu/workspace-activity':
+        case 'gpu/workspace-usage': {
           const action = GPU_ENDPOINT_ACTIONS[endpoint]
           const hostId = typeof p.hostId === 'string' && p.hostId.trim() ? p.hostId.trim() : undefined
           if (action !== 'list' && hostId === undefined) return fail('bad-request', '缺少 GPU 主机 id。')
-          const result = await gpuWorkspaceAccess(deps.getConfig(), env(), netOptions() ?? {}, action, hostId)
+          const result = await gpuWorkspaceAccess(
+            deps.getConfig(),
+            env(),
+            {
+              ...(netOptions() ?? {}),
+              ...(deps.probeGpuUsage ? { probeUsage: deps.probeGpuUsage } : {}),
+            },
+            action,
+            hostId,
+          )
           return result.ok
             ? { ok: true, value: result.value }
             : fail(result.error.code, result.error.message)

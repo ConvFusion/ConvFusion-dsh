@@ -32,6 +32,7 @@
  *
  * 换账号 / 换服务器**不能复用**上一个人的密钥：所以目录按两者联合哈希，而不是按主机名。
  */
+import { type ProbeGpuUsage } from './gpu-usage.js';
 import { type Config } from './config.js';
 import { type ServerRequestOptions } from './server-client.js';
 /** 覆盖身份目录的环境变量（测试与多机共用一份密钥时用）。 */
@@ -39,7 +40,7 @@ export declare const GPU_SSH_HOME_ENV = "CONVFUSION_GPU_SSH_HOME";
 /** 容器里的实验目录（服务器侧的固定约定）。 */
 export declare const GPU_REMOTE_WORKSPACE = "/workspace";
 /** 四个动作（与设置页 / 工具参数同名）。 */
-export type GpuAction = 'list' | 'request' | 'connection' | 'activity';
+export type GpuAction = 'list' | 'request' | 'connection' | 'activity' | 'usage';
 /** `gpuWorkspaceAccess` 的返回：成功带值，失败带**可展示的**错误码与中文。 */
 export type GpuAccessResult<T = unknown> = {
     ok: true;
@@ -60,7 +61,9 @@ export type GpuAccessResult<T = unknown> = {
  * @param action list | request | connection | activity
  * @param hostId `request` / `connection` / `activity` 必填（UUID）
  */
-export declare function gpuWorkspaceAccess(config: Partial<Config>, env: NodeJS.ProcessEnv, options: ServerRequestOptions, action: GpuAction, hostId?: string): Promise<GpuAccessResult>;
+export declare function gpuWorkspaceAccess(config: Partial<Config>, env: NodeJS.ProcessEnv, options: ServerRequestOptions & {
+    probeUsage?: ProbeGpuUsage;
+}, action: GpuAction, hostId?: string): Promise<GpuAccessResult>;
 /**
  * 本机身份目录（**服务器 + 账号**联合哈希）。
  *
