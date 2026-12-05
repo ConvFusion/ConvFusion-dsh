@@ -468,7 +468,11 @@ export interface BibEntry {
  */
 export function buildThebibliography(entries: readonly BibEntry[]): string {
   if (entries.length === 0) return ''
-  const items = entries.map((e) => `\\bibitem{${e.key}} ${e.text}`)
+  const items = entries.map((e) => {
+    // Preserve existing LaTeX quotes and escaped accents such as \"{o}.
+    const text = e.text.replace(/(?<!\\)"((?:\\.|[^"\\])+)"/g, (_, quoted) => "``" + quoted + "''")
+    return `\\bibitem{${e.key}} ${text}`
+  })
   return `\\begin{thebibliography}{99}\n${items.join('\n')}\n\\end{thebibliography}`
 }
 
