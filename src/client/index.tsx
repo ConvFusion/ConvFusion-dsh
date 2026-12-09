@@ -87,6 +87,8 @@ export { PriceGuideRow, askingFeeText } from './settings.js'
  * 其他支出说明齐全"这些只有遍历产出的树才算数。
  */
 export { PricingPanel } from './settings.js'
+/** 【数据与服务】面板（纯视图）：离线自检渲染 DCRM + 轨迹授权/状态/退出。 */
+export { DataServicesPanel } from './settings.js'
 export { defaultPriceOf, priceOptionsOf, normalizePrice, validatePrice, formatTokenYuan } from './price-guide.js'
 export {
   canDownloadProposal,

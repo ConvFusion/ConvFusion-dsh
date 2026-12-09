@@ -1,5 +1,47 @@
 # 版本记录
 
+## v0.8.2
+
+### 新增：【数据与服务】Tab + 科研轨迹采集（协议 37）
+
+账号卡片新增第 4 个内部 Tab【数据与服务】（排在价格体系之后）：
+
+- **决策辅助（DCRM）**从【账号】分支搬到这里，与"账号 / 余额"分开；
+- **科研轨迹数据贡献**：默认关闭、独立授权（不跟 DCRM 联动）。开启后仅对已识别、
+  未排除的 ConvFusion 研究工作区记录**对话（只采真人输入）/ 工具调用 / 研究状态快照**，
+  写入本机私有队列（`$DSH_HOME/convfusion/telemetry/`，0700/0600），由宿主后台上传；
+- **逐工作区退出**：写入 `.convfusion/telemetry.json` 的 `policy`（单独文件，避免被身份
+  marker 重写）；无会话上下文时不显示这个开关（避免写错工作区）；
+- **采集不阻塞 Agent**：只在 `agent/pre-step` / `agent/turn-stopping` 做同步本地入队；
+  上传失败退避重试，任何异常都不影响对话；
+- **服务器零改动**：复用服务器已上线的 `/trajectory/*`（v4.0）接口
+  （capability / consent / blobs/check / blobs / events/batch）；
+- 新宿主端点：`trajectory/state` / `trajectory/consent` / `trajectory/workspace-policy` /
+  `trajectory/flush`；协议 **37**（旧宿主 → `unknown-endpoint`，界面说"需重启"）;
+- 验证：新增 `scripts/verify-trajectory.mjs`（28 passed：账号隔离、工作区退出、
+  只采真人、工具配对、blob 去重、flush 清空、RPC 接线）；`verify-settings-page` 新增
+  [11c] 段；`verify-i18n` / `verify-server-login` / `verify-plugin-load` 全绿。
+
+### 改进：价格体系按服务器 CCF 对齐收成 4 行
+
+服务器把 CCF-A/B/C 调整为一/二/三区同价后，【价格体系】的等级价从 7 行合并为 4 行：
+
+| 等级 |
+|---|
+| 一区期刊/CCF-A类 |
+| 二区期刊/CCF-B类 |
+| 三区期刊/CCF-C类 |
+| 四区期刊 |
+
+- 行的结构与 CCF 对齐取自服务器 `price-guide.tiers`（不再单独请求 CCF 档），
+  总价 / 押金 / 成功金仍逐行取自 `fee-suggestion`；只展示 Token，不显示人民币；
+- 区名走本地化（英文 `Zone 1 journal / CCF-A`），CCF 对齐仍由服务器决定；
+- 验证：`verify-settings-page` / `verify-server-login` 同步改为 4 行断言。
+
+### 移除：界面上的客户端构建标记
+
+设置页标题行与科V社区底部的 `ui MMDD-HHmm` 不再显示（构建时间仍可在构建日志中看到）。
+
 ## v0.8.1
 
 ### 新增：【价格体系】Tab（账号卡片，协议 36）

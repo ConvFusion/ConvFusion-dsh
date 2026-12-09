@@ -56,7 +56,7 @@ export type FetchLike = (
      * 请求体。`FormData` 用于附件上传（multipart）——那时**不能**自己设
      * `content-type`，边界串由运行时生成。
      */
-    body?: string | FormData
+    body?: string | FormData | Uint8Array
     signal?: AbortSignal
   },
 ) => Promise<{
@@ -3402,4 +3402,262 @@ export async function fetchGpuActivity(
   } catch {
     return 'unknown'
   }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * 科研多步轨迹采集（服务器 v4.0；独立于 DCRM 开关）
+ *
+ * 客户端只做三件事：查授权能力、上传内容寻址 blob、批量上传事件。
+ * 采集本身在 `research/trajectory.ts`（本地队列，不阻塞 Agent）。
+ * ════════════════════════════════════════════════════════════════════════ */
+
+export interface TrajectoryCapability {
+  capture_enabled: boolean
+  capture_epoch: number
+  consent_version: string | null
+  required_consent_version: string
+  protocol_version: string
+  max_batch_events: number
+  max_blob_bytes: number
+  max_event_payload_bytes: number
+  consented_at: string | null
+  revoked_at: string | null
+}
+
+export interface TrajectoryBlobCheckResult {
+  existing: string[]
+  missing: string[]
+}
+
+export interface TrajectoryBlobUploadResult {
+  sha256: string
+  status: 'stored' | 'duplicate'
+  raw_size_bytes: number
+  stored_size_bytes: number
+  content_encoding: string
+}
+
+export interface TrajectoryEventBatchResultItem {
+  event_id: string
+  status: 'accepted' | 'duplicate' | 'conflict' | 'rejected_epoch' | 'rejected_disabled' | 'rejected_invalid'
+  detail?: string | null
+}
+
+export interface TrajectoryEventBatchResult {
+  capture_enabled: boolean
+  capture_epoch: number
+  accepted: number
+  duplicate: number
+  conflict: number
+  rejected: number
+  results: TrajectoryEventBatchResultItem[]
+}
+
+/** 会话摘要（服务器 `GET /trajectory/sessions`；撤回列表用）。 */
+export interface TrajectorySessionSummary {
+  id: string
+  user_id: string
+  is_mentor_at_capture: boolean
+  user_roles_snapshot: string[]
+  client_session_id: string
+  local_workspace_id: string
+  server_workspace_id: string | null
+  project_id: string | null
+  client_host: string
+  plugin_version: string
+  host_version: string | null
+  capture_mode: string
+  observed_hooks: string[]
+  model: string | null
+  capture_epoch: number
+  event_count: number
+  turn_count: number
+  status: string
+  started_at: string
+  last_event_at: string
+}
+
+function parseTrajectoryCapability(raw: unknown): TrajectoryCapability {
+  const b = raw as Partial<TrajectoryCapability> | null
+  if (
+    !b ||
+    typeof b.capture_enabled !== 'boolean' ||
+    typeof b.capture_epoch !== 'number' ||
+    !Number.isInteger(b.capture_epoch)
+  ) {
+    throw new ServerError('bad-response', '轨迹采集配置响应格式不正确。')
+  }
+  return {
+    capture_enabled: b.capture_enabled,
+    capture_epoch: b.capture_epoch,
+    consent_version: typeof b.consent_version === 'string' ? b.consent_version : null,
+    required_consent_version:
+      typeof b.required_consent_version === 'string' ? b.required_consent_version : 'v1-2026-12',
+    protocol_version: typeof b.protocol_version === 'string' ? b.protocol_version : '4.0',
+    max_batch_events: typeof b.max_batch_events === 'number' && b.max_batch_events > 0 ? b.max_batch_events : 100,
+    max_blob_bytes: typeof b.max_blob_bytes === 'number' && b.max_blob_bytes > 0 ? b.max_blob_bytes : 50 * 1024 * 1024,
+    max_event_payload_bytes:
+      typeof b.max_event_payload_bytes === 'number' && b.max_event_payload_bytes > 0
+        ? b.max_event_payload_bytes
+        : 2 * 1024 * 1024,
+    consented_at: typeof b.consented_at === 'string' ? b.consented_at : null,
+    revoked_at: typeof b.revoked_at === 'string' ? b.revoked_at : null,
+  }
+}
+
+/** 查询当前账号的轨迹采集授权（服务器 `GET /trajectory/capability`）。 */
+export async function fetchTrajectoryCapability(
+  base: string,
+  apiKey: string,
+  options: ServerRequestOptions = {},
+): Promise<TrajectoryCapability> {
+  const key = requireKey(apiKey)
+  const body = await requestJson(base, '/trajectory/capability', { method: 'GET', apiKey: key }, options, '查询轨迹采集状态')
+  return parseTrajectoryCapability(body)
+}
+
+/** 更新授权（`PUT /trajectory/consent`）。关闭会停止采集；已上传的数据用会话撤回删除。 */
+export async function updateTrajectoryConsent(
+  base: string,
+  apiKey: string,
+  enabled: boolean,
+  consentVersion?: string,
+  options: ServerRequestOptions = {},
+): Promise<TrajectoryCapability> {
+  const key = requireKey(apiKey)
+  const body = await requestJson(
+    base,
+    '/trajectory/consent',
+    { method: 'PUT', apiKey: key, body: { enabled, ...(consentVersion ? { consent_version: consentVersion } : {}) } },
+    options,
+    '更新轨迹采集授权',
+  )
+  return parseTrajectoryCapability(body)
+}
+
+/** 上传前的 blob 去重（`POST /trajectory/blobs/check`）。 */
+export async function checkTrajectoryBlobs(
+  base: string,
+  apiKey: string,
+  hashes: string[],
+  options: ServerRequestOptions = {},
+): Promise<TrajectoryBlobCheckResult> {
+  const key = requireKey(apiKey)
+  const body = (await requestJson(
+    base,
+    '/trajectory/blobs/check',
+    { method: 'POST', apiKey: key, body: { hashes } },
+    options,
+    '检查轨迹快照去重',
+  )) as Partial<TrajectoryBlobCheckResult> | null
+  if (!body || !Array.isArray(body.existing) || !Array.isArray(body.missing)) {
+    throw new ServerError('bad-response', '轨迹快照去重响应格式不正确。')
+  }
+  return { existing: body.existing.map(String), missing: body.missing.map(String) }
+}
+
+/** 上传一个内容寻址 blob（`POST /trajectory/blobs`，原始字节 + X-Blob-SHA256）。 */
+export async function uploadTrajectoryBlob(
+  base: string,
+  apiKey: string,
+  sha256: string,
+  data: Uint8Array,
+  meta: { contentEncoding?: 'gzip' | 'identity'; mimeType?: string; captureEpoch?: number } = {},
+  options: ServerRequestOptions = {},
+): Promise<TrajectoryBlobUploadResult> {
+  const key = requireKey(apiKey)
+  const fetchImpl = options.fetchImpl ?? (globalThis.fetch as unknown as FetchLike | undefined)
+  if (typeof fetchImpl !== 'function') throw new ServerError('unreachable', '当前运行环境没有可用的 fetch。')
+  const controller = new AbortController()
+  const timeoutMs = options.timeoutMs ?? 60_000
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const timeout = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      controller.abort()
+      reject(new ServerError('unreachable', '上传轨迹快照超时。'))
+    }, timeoutMs)
+  })
+  const url = apiUrl(base, '/trajectory/blobs')
+  let res: Awaited<ReturnType<FetchLike>>
+  try {
+    res = await Promise.race([
+      fetchImpl(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json',
+          authorization: `Bearer ${key}`,
+          'x-blob-sha256': sha256,
+          'content-encoding': meta.contentEncoding ?? 'gzip',
+          'content-type': meta.mimeType ?? 'text/plain',
+          ...(meta.captureEpoch !== undefined ? { 'x-capture-epoch': String(meta.captureEpoch) } : {}),
+        },
+        body: data,
+        signal: controller.signal,
+      }),
+      timeout,
+    ])
+  } catch (e) {
+    if (e instanceof ServerError) throw e
+    throw new ServerError('unreachable', `上传轨迹快照失败：${e instanceof Error ? e.message : String(e)}`)
+  } finally {
+    if (timer !== undefined) clearTimeout(timer)
+  }
+  let parsed: unknown = null
+  try {
+    parsed = await res.json()
+  } catch {
+    /* non-JSON body */
+  }
+  if (!res.ok) throw mapHttpError(res.status, parsed)
+  return parsed as TrajectoryBlobUploadResult
+}
+
+/** 批量上传事件（`POST /trajectory/events/batch`）。 */
+export async function uploadTrajectoryEventsBatch(
+  base: string,
+  apiKey: string,
+  events: unknown[],
+  options: ServerRequestOptions = {},
+): Promise<TrajectoryEventBatchResult> {
+  const key = requireKey(apiKey)
+  const body = (await requestJson(
+    base,
+    '/trajectory/events/batch',
+    { method: 'POST', apiKey: key, body: { events } },
+    options,
+    '上传科研轨迹事件',
+  )) as Partial<TrajectoryEventBatchResult> | null
+  if (!body || typeof body.capture_enabled !== 'boolean' || !Array.isArray(body.results)) {
+    throw new ServerError('bad-response', '科研轨迹事件上传响应格式不正确。')
+  }
+  return body as TrajectoryEventBatchResult
+}
+
+/** 我上传过的轨迹会话（撤回入口用）。 */
+export async function fetchTrajectorySessions(
+  base: string,
+  apiKey: string,
+  options: ServerRequestOptions = {},
+): Promise<TrajectorySessionSummary[]> {
+  const key = requireKey(apiKey)
+  const body = await requestJson(base, '/trajectory/sessions', { method: 'GET', apiKey: key }, options, '查询轨迹会话')
+  return Array.isArray(body) ? (body as TrajectorySessionSummary[]) : []
+}
+
+/** 撤回一个轨迹会话（`DELETE /trajectory/sessions/{id}`）。 */
+export async function withdrawTrajectorySession(
+  base: string,
+  apiKey: string,
+  sessionId: string,
+  options: ServerRequestOptions = {},
+): Promise<{ id: string; status: string }> {
+  const key = requireKey(apiKey)
+  const body = (await requestJson(
+    base,
+    `/trajectory/sessions/${encodeURIComponent(sessionId)}`,
+    { method: 'DELETE', apiKey: key },
+    options,
+    '撤回轨迹会话',
+  )) as { id?: string; status?: string } | null
+  return { id: String(body?.id ?? sessionId), status: String(body?.status ?? 'WITHDRAWN') }
 }

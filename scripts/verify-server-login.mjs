@@ -1365,14 +1365,15 @@ section('[6c5] 平台价目（account/pricing）')
   const GB = 1024 * 1024 * 1024
   const GUIDE = {
     min_allowed: 1,
-    recommended_min: 500,
-    recommended_max: 1000,
+    recommended_min: 1000,
+    recommended_max: 10000,
     token_value_fen: 1000,
+    // 2026-12 服务器：CCF-A/B/C 对齐 一/二/三区；四区无 CCF 对应档
     tiers: [
-      { jcr_level: 1, ccf_level: 'A', label: 'JCR 1区 / CCF-A', tokens: 1000 },
-      { jcr_level: 2, ccf_level: null, label: 'JCR 2区', tokens: 800 },
-      { jcr_level: 3, ccf_level: 'B', label: 'JCR 3区 / CCF-B', tokens: 600 },
-      { jcr_level: 4, ccf_level: 'C', label: 'JCR 4区 / CCF-C', tokens: 500 },
+      { jcr_level: 1, ccf_level: 'A', label: '一区论文', tokens: 10000 },
+      { jcr_level: 2, ccf_level: 'B', label: '二区论文', tokens: 5000 },
+      { jcr_level: 3, ccf_level: 'C', label: '三区论文', tokens: 2000 },
+      { jcr_level: 4, ccf_level: null, label: '四区论文', tokens: 1000 },
     ],
   }
   const USAGE = {
@@ -1380,10 +1381,9 @@ section('[6c5] 平台价目（account/pricing）')
     storage: { used_bytes: 0, capacity_bytes: GB, available_bytes: GB, bytes_per_token: GB },
   }
   const priceOf = (url) => {
-    const m = /fee-suggestion\?(jcr_level|ccf_level)=(.+)$/.exec(url)
+    const m = /fee-suggestion\?jcr_level=(\d)$/.exec(url)
     if (!m) return null
-    const level = m[1] === 'jcr_level' ? Number(m[2]) : m[2]
-    return level === 1 || level === 'A' ? 1000 : level === 2 ? 800 : level === 3 || level === 'B' ? 600 : 500
+    return m[1] === '1' ? 10000 : m[1] === '2' ? 5000 : m[1] === '3' ? 2000 : 1000
   }
   const host = (feeFail = () => false) =>
     makeHost({
@@ -1408,24 +1408,26 @@ section('[6c5] 平台价目（account/pricing）')
   const h = host()
   const res = await h.handler('account/pricing', {})
   assert(res.ok, 'account/pricing 可用')
-  assertEq(res.value.levels.length, 7, 'JCR 1–4 + CCF A–C 共 7 档')
-  assertEq(res.value.levels[0].suggestedFee, 1000, 'JCR 1 区总价来自 fee-suggestion')
-  assertEq(res.value.levels[0].suggestedDeposit, 200, '押金来自 fee-suggestion（不按比例算）')
-  assertEq(res.value.levels[0].suggestedSuccessPayment, 800, '成功金来自 fee-suggestion')
-  assertEq(res.value.levels[4].system, 'CCF', '第 5 档起是 CCF 类别')
-  assertEq(res.value.levels[4].level, 'A', 'CCF-A 也在价目里')
+  assertEq(res.value.levels.length, 4, '只返回一/二/三/四区 4 行')
+  assertEq(res.value.levels[0].suggestedFee, 10000, '一区总价来自 fee-suggestion')
+  assertEq(res.value.levels[0].suggestedDeposit, 2000, '押金来自 fee-suggestion（不按比例算）')
+  assertEq(res.value.levels[0].suggestedSuccessPayment, 8000, '成功金来自 fee-suggestion')
+  assertEq(res.value.levels[0].label, '一区论文', '行标签取自 price-guide')
+  assertEq(res.value.levels[0].ccfLevel, 'A', '一区整合 CCF-A')
+  assertEq(res.value.levels[2].ccfLevel, 'C', '三区整合 CCF-C')
+  assertEq(res.value.levels[3].ccfLevel, null, '四区没有 CCF 对应档')
   assertEq(res.value.guide.tokenValueFen, 1000, '带出汇率（≈¥ 换算用）')
   assertEq(res.value.usage.projectsPerTier, 3, '带出发布阶梯（解释档位用）')
   assertEq(res.value.usage.storage.bytesPerToken, GB, '带出存储单价')
-  assertEq(h.calls.length, 9, '7 档 fee-suggestion + price-guide + usage = 9 次')
+  assertEq(h.calls.length, 6, '4 个 JCR 区 fee-suggestion + price-guide + usage = 6 次')
   keyLeak(res.value, 'account/pricing')
 
   // 单档失败：总价退到价目参考，押金/成功金留 null（不猜比例）
   const partial = await host((url) => url.includes('jcr_level=1')).handler('account/pricing', {})
   assert(partial.ok, '单档失败不影响整体')
-  assertEq(partial.value.levels[0].suggestedFee, 1000, '失败档的总价用 price-guide 顶上')
+  assertEq(partial.value.levels[0].suggestedFee, 10000, '失败档的总价用 price-guide 顶上')
   assertEq(partial.value.levels[0].suggestedDeposit, null, '失败档的押金留 null（不按比例猜）')
-  assertEq(partial.value.levels[1].suggestedDeposit, 160, '其余档不受影响')
+  assertEq(partial.value.levels[1].suggestedDeposit, 1000, '其余档不受影响')
 
   // 全部失败：把服务器错误原样带出（登录失效是用户能动作的那一类）
   const allFail = makeHost({

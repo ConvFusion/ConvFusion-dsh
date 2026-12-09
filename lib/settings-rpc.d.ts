@@ -77,6 +77,7 @@ import type { SkillCustomizationStore } from './research/skill-customization.js'
 import type { PaidBriefStore } from './research/paid-briefs.js';
 import { type WorkIdentityStore, type WorkspaceStatus } from './research/work-identity.js';
 import type { SyncWatermarkStore } from './research/sync-watermarks.js';
+import type { TrajectoryService } from './research/trajectory.js';
 import type { SyncNoteStore } from './research/sync-note.js';
 import type { Config } from './config.js';
 import { type SecretField } from './config.js';
@@ -556,6 +557,17 @@ export interface SettingsRpcDeps {
      */
     syncStore?: SyncWatermarkStore;
     /**
+     * 科研轨迹采集服务（`research/trajectory.ts`）。
+     *
+     * 缺省 = 不能管理轨迹（旧宿主 / 精简装配）：`trajectory/*` 端点会拒绝，
+     * 而不是假装保存成功。
+     */
+    trajectory?: TrajectoryService;
+    /**
+     * 当前研究根（设置页没有会话身份时的兜底；见 `ResearchContextService.workspace`）。
+     */
+    currentResearchWorkspace?: () => string;
+    /**
      * 是否**优先**走分阶段上传（`v0.7.3`，服务器 `/projects/{id}/uploads`）。
      *
      * 缺省 `true`：真正的判据是"服务器支不支持"（`canUseStagedUploads()` 探一次并缓存），
@@ -637,6 +649,10 @@ export declare function compareVersions(a: string, b: string): number;
  * | `account/tokens` | `{}` | 重新读 Token 余额（登录后显示 / 花完 Token 后刷新） |
  * | `account/usage` | `{}` | 用量与配额（存储空间已用 / 总额 + 项目阶梯 + 下次发布花费）；读不到 = `usage:null` |
  * | `account/pricing` | `{}` | 【价格体系】一屏价目：逐档 `fee-suggestion`（等级推荐价 / 押金 / 成功金）+ `price-guide`（汇率 / 区间）+ `usage`（发布阶梯 / 存储单价）；只聚合已有接口 |
+ * | `trajectory/state` | `{ sessionId?, refresh? }` | 【数据与服务】轨迹状态：授权 / 采集模式 / 待上传 / 已上传 / 本工作区策略 |
+ * | `trajectory/consent` | `{ enabled, sessionId? }` | 账号级轨迹授权（写服务器 `PUT /trajectory/consent`）；独立于 DCRM |
+ * | `trajectory/workspace-policy` | `{ policy, sessionId? }` | 本工作区退出 / 恢复采集（写 `.convfusion/work.json`） |
+ * | `trajectory/flush` | `{ sessionId? }` | 立即同步本地队列（后台 uploader） |
  * | `account/recharge-request` | `{ amount, reason? }` | 提交**续费申请**（只记录意向，不改余额；管理员事后批准） |
  * | `account/recharge-requests` | `{}` | 查看**本人**的续费申请记录（判断有没有待处理的） |
  * | `work/mine` | `{}` | **本机**研究工作（有效研究项目的工作区；不联网、不需登录） |

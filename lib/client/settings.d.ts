@@ -229,11 +229,36 @@ interface HostUsage {
         bytesPerToken: number;
     };
 }
+/** 【数据与服务】的轨迹状态（宿主 `trajectory/state` 的镜像）。 */
+interface HostTrajectoryStatus {
+    loggedIn: boolean;
+    captureEnabled: boolean;
+    captureEpoch: number;
+    consentVersion: string | null;
+    requiredConsentVersion: string;
+    protocolVersion: string;
+    maxBlobBytes: number;
+    workspaceRecognized: boolean;
+    workspacePolicy: 'inherit_account' | 'disabled';
+    effectiveActive: boolean;
+    captureMode: string | null;
+    pendingEvents: number;
+    pendingBlobs: number;
+    uploadedEvents: number;
+    uploadedBlobs: number;
+    lastUploadedAt: string | null;
+    lastCheckedAt: string | null;
+    lastError: string | null;
+}
 /** 价格体系面板的**一档**（宿主 `account/pricing` 的镜像）。 */
 interface HostPricingLevel {
-    /** `JCR` 分区（1–4）或 `CCF` 类别（A–C）。 */
+    /** 当前固定是 `JCR` 分区（1–4）；`CCF` 已并入一/二/三区，不再单列。 */
     system: 'JCR' | 'CCF';
     level: number | string;
+    /** 服务器给的行标签（"一区论文"…）；旧服务器 → `null`。 */
+    label?: string | null;
+    /** 该行对应的 CCF 级别（A/B/C）；四区 / 旧服务器 → `null`。 */
+    ccfLevel?: string | null;
     /** 服务器给的**推荐总价**（不是成交价）；`null` = 这一档没取到。 */
     suggestedFee: number | null;
     /** 推荐押金（接受时冻结）；`null` = 没取到（不按比例猜）。 */
@@ -701,7 +726,7 @@ export declare function CategoryFileTreeView({ t, nodes, prefix, open, categoryI
  * 导师「出题」时的**挂牌价**这一行（发布 / 更新对话框里）。
  *
  * ```text
- * 挂牌价  [500 Token · JCR 4区 / CCF-C ▾]   ≈ ¥5,000
+ * 挂牌价  [1000 Token · 四区论文 ▾]   ≈ ¥10,000
  *         挂牌价只是标价：成交价仍按提案金额结算
  * ```
  *
@@ -753,6 +778,37 @@ export declare function PricingPanel({ t, data, phase, staleHost, onRefresh, }: 
     phase: 'idle' | 'loading' | 'ready' | 'unavailable';
     /** 旧宿主没有 `account/pricing` → 说"需重启"，不画成空表。 */
     staleHost: boolean;
+    onRefresh: () => void;
+}): JSX.Element;
+/**
+ * 【数据与服务】Tab（账号卡片的第四个小 Tab）。
+ *
+ * 收纳两类**账号级数据开关**，因为它们回答的是同一个问题——"哪些数据会离开本机"：
+ * 1. **决策辅助（DCRM）**：原来在【账号】分支最后一行；搬到这里，避免和"账号/余额"混在一起。
+ * 2. **科研轨迹数据贡献**：默认关闭、独立授权；开启后只对已识别且未排除的研究工作区
+ *    记录对话、工具调用与状态快照，并后台上传。
+ *
+ * 纯视图（无 hook）：状态在 `CommunityTab` 里，离线自检可直接渲染。
+ */
+export declare function DataServicesPanel({ t, decisionEnabled, decisionBusy, onDecision, trajectory, phase, staleHost, busyAction, workspaceScoped, error, onConsent, onWorkspacePolicy, onFlush, onRefresh, }: {
+    t: Translate;
+    decisionEnabled: boolean;
+    decisionBusy: boolean;
+    onDecision: (enabled: boolean) => void;
+    trajectory: HostTrajectoryStatus | null;
+    phase: 'idle' | 'loading' | 'ready' | 'unavailable';
+    staleHost: boolean;
+    busyAction: 'consent' | 'policy' | 'flush' | null;
+    /** 有没有"当前会话"（没有就不给工作区级退出——避免写错工作区）。 */
+    workspaceScoped: boolean;
+    /** 最近一次账号 / 轨迹类失败（DCRM 与轨迹共用；面板底部如实显示）。 */
+    error: {
+        code: string;
+        message: string;
+    } | null;
+    onConsent: (enabled: boolean) => void;
+    onWorkspacePolicy: (policy: 'inherit_account' | 'disabled') => void;
+    onFlush: () => void;
     onRefresh: () => void;
 }): JSX.Element;
 export declare function PublishDialog({ t, data, selection, remember, expanded, busy, progress, 

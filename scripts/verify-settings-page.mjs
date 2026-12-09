@@ -382,12 +382,12 @@ console.log('\n[1e] 三个 Tab：本地研究方法 / ConvFusion.com / 系统设
   // 代价是失去可见文案 → title 与 aria-label 缺一不可（读屏与悬浮都靠它）。
   assert(/iconBtn: \{[\s\S]{0,320}?width: 26,[\s\S]{0,80}?height: 26,/.test(src), '有固定方形的图标按钮样式')
   // 刷新抽成一个组件：账号行 + 研究工作**四个** Tab（我的 / 可指导 / 可加入 / 指导中）
-  // + Token 余额弹窗 + 价格体系面板 = 7 处
+  // + Token 余额弹窗 + 价格体系 + 数据与服务 = 8 处
   assert(src.includes('function RefreshIconButton('), '刷新图标按钮是独立组件')
   assertEq(
     (src.match(/<RefreshIconButton /g) ?? []).length,
-    7,
-    '七处都在用它（账号 + 四个 Tab + 余额弹窗 + 价格体系）',
+    8,
+    '八处都在用它（账号 + 四个 Tab + 余额弹窗 + 价格体系 + 数据与服务）',
   )
   assert(
     /title=\{busy \? t\('community\.action\.loading'\) : t\('community\.action\.refresh'\)\}[\s\S]{0,120}?aria-label=\{t\('community\.action\.refresh'\)\}/.test(src),
@@ -1540,36 +1540,43 @@ console.log('\n[7] 静态边界：客户端不引入禁用依赖、无凭据字�
   assert(/account\/login/.test(community), '登录走宿主 account/login 端点')
   assert(/account\/register/.test(community), '邀请码注册走宿主 account/register 端点')
   assert(/account\/logout/.test(community), '登出走宿主 account/logout 端点')
-  // 决策辅助（DCRM）开关：只走宿主端点（浏览器不碰凭据/服务器），且复选框与标题必须同一行
-  assert(/account\/decision-assist/.test(community), '决策辅助开关走宿主 account/decision-assist 端点')
+  // 决策辅助（DCRM）+ 科研轨迹：都搬进【数据与服务】面板（账号卡片第 4 个 Tab，2026-12 用户指定）
+  const settingsSource = readFileSync(join(PKG, 'src', 'client', 'settings.tsx'), 'utf8')
+  const dataPanel = settingsSource.slice(
+    settingsSource.indexOf('function DataServicesPanel('),
+    settingsSource.indexOf('export function PublishDialog('),
+  )
+  assert(dataPanel.length > 0, 'DataServicesPanel 是独立组件（离线可渲染）')
+  assert(/account\/decision-assist/.test(community), '决策辅助开关仍走宿主 account/decision-assist 端点')
   assert(
-    /id="convfusion-decision-assist"/.test(community) && /htmlFor="convfusion-decision-assist"/.test(community),
-    '复选框与标题同一行（id/htmlFor 关联，点标题也能切换）',
+    /id="convfusion-decision-assist"/.test(dataPanel) && /htmlFor="convfusion-decision-assist"/.test(dataPanel),
+    '决策辅助：复选框与标题同一行（id/htmlFor 关联）',
   )
   assert(
-    !/S\.inlineRow[^\n]*decision/i.test(community),
-    '决策辅助开关不复用 flexWrap 的 inlineRow（长说明会把复选框挤到上一行）',
+    /id="convfusion-trajectory-consent"/.test(dataPanel) && /htmlFor="convfusion-trajectory-consent"/.test(dataPanel),
+    '轨迹授权：复选框与标题同一行（id/htmlFor 关联）',
+  )
+  assert(/community\.data\.trajectoryEnable/.test(dataPanel), '有科研轨迹授权复选框')
+  assert(/community\.data\.trajectoryDescription/.test(dataPanel), '轨迹授权写明记录什么、上传到哪')
+  assert(/community\.data\.workspaceOptOut/.test(dataPanel), '有逐工作区退出')
+  assert(/community\.data\.flush/.test(dataPanel), '有「立即同步」')
+  assert(!/convfusion-decision-assist/.test(community), 'DCRM 不再渲染在【账号】分支里（已搬进数据与服务）')
+  assert(
+    /<DataServicesPanel/.test(community) && /userTab === 'data'/.test(community),
+    '第 4 个 Tab 渲染 DataServicesPanel',
   )
   {
-    // 一整行：复选框 + 标题 + 一句短说明；完整说明走 title 悬浮提示
-    const at = community.indexOf('convfusion-decision-assist')
-    const block = community.slice(at, at + 3200)
-    assert(/decisionAssist\.description/.test(block), '开关行里带一句短说明')
-    assert(/decisionAssist\.tip/.test(block), '完整说明放在悬浮提示（title）里')
-    assert(/whiteSpace: 'nowrap'/.test(block), '短说明不换行（换行就说明还是两行结构）')
-    assert(!/display: 'block'/.test(block), '标题与说明不再上下两行')
+    const zhText = readFileSync(join(PKG, 'src', 'client', 'i18n', 'zh.ts'), 'utf8')
+    const enText = readFileSync(join(PKG, 'src', 'client', 'i18n', 'en.ts'), 'utf8')
     assert(
-      community.indexOf('convfusion-decision-assist') > community.indexOf("userTab === 'account'"),
-      '开关位于账号信息之后（不在内部 Tab 上方）',
+      zhText.includes("'community.tab.data': '数据与服务'") &&
+        enText.includes("'community.tab.data': 'Data & services'"),
+      '第 4 个内部 Tab 有中英翻译',
     )
-    assert(
-      community.indexOf('convfusion-decision-assist') > community.indexOf('失败原因必须具体'),
-      '开关在账号卡片正文的**最后一行**（失败提示之后）',
-    )
-    assert(
-      community.indexOf('convfusion-decision-assist') < community.indexOf('══ 发布确认对话框'),
-      '开关仍在账号卡片内部（没有挪到卡片之外）',
-    )
+  }
+  {
+    const tabs = [...community.matchAll(/<MiniTab[\s\S]{0,80}?active=\{userTab === '(\w+)'\}/g)].map((m) => m[1])
+    assertEq(tabs, ['account', 'server', 'pricing', 'data'], '内部 Tab 顺序：账号 → 服务器设置 → 价格体系 → 数据与服务')
   }
   assert(
     !/fetch\(/.test(community),
@@ -3456,24 +3463,24 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
   const PRICE = await importClientModule('price-guide.ts')
   const GUIDE = {
     minAllowed: 1,
-    recommendedMin: 500,
-    recommendedMax: 1000,
+    recommendedMin: 1000,
+    recommendedMax: 10000,
     tokenValueFen: 1000,
     tiers: [
-      { jcrLevel: 1, ccfLevel: 'A', label: 'JCR 1区 / CCF-A', tokens: 1000 },
-      { jcrLevel: 2, ccfLevel: null, label: 'JCR 2区', tokens: 800 },
-      { jcrLevel: 3, ccfLevel: 'B', label: 'JCR 3区 / CCF-B', tokens: 600 },
-      { jcrLevel: 4, ccfLevel: 'C', label: 'JCR 4区 / CCF-C', tokens: 500 },
+      { jcrLevel: 1, ccfLevel: 'A', label: '一区论文', tokens: 10000 },
+      { jcrLevel: 2, ccfLevel: 'B', label: '二区论文', tokens: 5000 },
+      { jcrLevel: 3, ccfLevel: 'C', label: '三区论文', tokens: 2000 },
+      { jcrLevel: 4, ccfLevel: null, label: '四区论文', tokens: 1000 },
     ],
   }
 
   // ① 档位：升序 + 去重 + 保留服务器 label
   const opts = PRICE.priceOptionsOf(GUIDE)
-  assertEq(opts.map((o) => o.tokens), [500, 600, 800, 1000], '下拉按价格升序（500 入门档在最上面）')
-  assertEq(opts[0].label, 'JCR 4区 / CCF-C', '档位名照抄服务器（"具体参见文档"）')
-  const dup = PRICE.priceOptionsOf({ ...GUIDE, tiers: [...GUIDE.tiers, { jcrLevel: 5, ccfLevel: null, label: '同价', tokens: 500 }] })
-  assertEq(dup.filter((o) => o.tokens === 500).length, 1, '不同等级同价 → 下拉里只留一条')
-  assertEq(PRICE.defaultPriceOf(GUIDE), 500, '默认选中入门档（500）')
+  assertEq(opts.map((o) => o.tokens), [1000, 2000, 5000, 10000], '下拉按价格升序（1000 入门档在最上面）')
+  assertEq(opts[0].label, '四区论文', '档位名照抄服务器（"具体参见文档"）')
+  const dup = PRICE.priceOptionsOf({ ...GUIDE, tiers: [...GUIDE.tiers, { jcrLevel: 5, ccfLevel: null, label: '同价', tokens: 1000 }] })
+  assertEq(dup.filter((o) => o.tokens === 1000).length, 1, '不同等级同价 → 下拉里只留一条')
+  assertEq(PRICE.defaultPriceOf(GUIDE), 1000, '默认选中入门档（1000）')
   assertEq(PRICE.priceOptionsOf(null), [], '没有价目参考 → 没有预设档位（界面退化成手填）')
   assertEq(PRICE.defaultPriceOf(null), undefined, '没有参考时不预设价格')
 
@@ -3549,7 +3556,7 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
         guide: GUIDE,
         options: opts,
         mode: 'preset',
-        tokens: 500,
+        tokens: 1000,
         text: '',
         onSelectPreset: () => {},
         onSelectCustom: () => {},
@@ -3562,9 +3569,9 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
     assert(select !== undefined, '有档位下拉')
     const optEls = collect(select, (n) => n.type === 'option')
     assertEq(optEls.length, 5, '四个价目档 + 「自定义…」')
-    assert(textOf(optEls[0]).includes('500 Token') && textOf(optEls[0]).includes('JCR 4区'), '第一项是 500 Token 的入门档')
+    assert(textOf(optEls[0]).includes('1000 Token') && textOf(optEls[0]).includes('四区论文'), '第一项是 1000 Token 的入门档')
     assertEq(collect(presetTree, (n) => n.type === 'input').length, 0, '档位态不显示数字输入框')
-    assert(textOf(presetTree).includes('¥5,000'), '显示人民币估算（汇率来自服务器）')
+    assert(textOf(presetTree).includes('¥10,000'), '显示人民币估算（汇率来自服务器）')
     assert(textOf(presetTree).includes('不是成交价'), '说明"挂牌价不是成交价"（用户要求：别让人以为是定价）')
 
     const customTree = row({ mode: 'custom', tokens: 950, text: '950' })
@@ -3605,8 +3612,8 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
     assert(/priceChanged/.test(rpcSrc), '复用项目时按需改价（PUT asking_fee）')
     const protoSrc = readFileSync(join(PKG, 'src', 'protocol.ts'), 'utf8')
     assert(
-      /export const HOST_PROTOCOL = 36/.test(protoSrc),
-      '协议升到 36（36 价格体系；35 GPU 资源连接；34 存储购买 + 后台上传任务）',
+      /export const HOST_PROTOCOL = 37/.test(protoSrc),
+      '协议升到 37（37 数据与服务 + 轨迹采集；36 价格体系；35 GPU 资源连接）',
     )
   }
 }
@@ -3716,25 +3723,23 @@ console.log('\n[11b] 价格体系：论文等级推荐价 + 其他支出')
     const GB = 1024 * 1024 * 1024
     const GUIDE = {
       minAllowed: 1,
-      recommendedMin: 500,
-      recommendedMax: 1000,
+      recommendedMin: 1000,
+      recommendedMax: 10000,
       tokenValueFen: 1000,
+      // 2026-12 服务器：CCF-A/B/C 与 一/二/三区 同价；四区没有 CCF 对应档
       tiers: [
-        { jcrLevel: 1, ccfLevel: 'A', label: 'JCR 1区 / CCF-A', tokens: 1000 },
-        { jcrLevel: 2, ccfLevel: null, label: 'JCR 2区', tokens: 800 },
-        { jcrLevel: 3, ccfLevel: 'B', label: 'JCR 3区 / CCF-B', tokens: 600 },
-        { jcrLevel: 4, ccfLevel: 'C', label: 'JCR 4区 / CCF-C', tokens: 500 },
+        { jcrLevel: 1, ccfLevel: 'A', label: '一区论文', tokens: 10000 },
+        { jcrLevel: 2, ccfLevel: 'B', label: '二区论文', tokens: 5000 },
+        { jcrLevel: 3, ccfLevel: 'C', label: '三区论文', tokens: 2000 },
+        { jcrLevel: 4, ccfLevel: null, label: '四区论文', tokens: 1000 },
       ],
     }
-    /** 服务器会返回的 7 档（JCR 1–4 + CCF A–C），押金 20% 由服务器算好。 */
+    /** 宿主现在只返回 4 行（一/二/三/四区），CCF 已并入一/二/三区。 */
     const LEVELS = [
-      { system: 'JCR', level: 1, suggestedFee: 1000, suggestedDeposit: 200, suggestedSuccessPayment: 800 },
-      { system: 'JCR', level: 2, suggestedFee: 800, suggestedDeposit: 160, suggestedSuccessPayment: 640 },
-      { system: 'JCR', level: 3, suggestedFee: 600, suggestedDeposit: 120, suggestedSuccessPayment: 480 },
-      { system: 'JCR', level: 4, suggestedFee: 500, suggestedDeposit: 100, suggestedSuccessPayment: 400 },
-      { system: 'CCF', level: 'A', suggestedFee: 1000, suggestedDeposit: 200, suggestedSuccessPayment: 800 },
-      { system: 'CCF', level: 'B', suggestedFee: 600, suggestedDeposit: 120, suggestedSuccessPayment: 480 },
-      { system: 'CCF', level: 'C', suggestedFee: 500, suggestedDeposit: 100, suggestedSuccessPayment: 400 },
+      { system: 'JCR', level: 1, label: '一区论文', ccfLevel: 'A', suggestedFee: 10000, suggestedDeposit: 2000, suggestedSuccessPayment: 8000 },
+      { system: 'JCR', level: 2, label: '二区论文', ccfLevel: 'B', suggestedFee: 5000, suggestedDeposit: 1000, suggestedSuccessPayment: 4000 },
+      { system: 'JCR', level: 3, label: '三区论文', ccfLevel: 'C', suggestedFee: 2000, suggestedDeposit: 400, suggestedSuccessPayment: 1600 },
+      { system: 'JCR', level: 4, label: '四区论文', ccfLevel: null, suggestedFee: 1000, suggestedDeposit: 200, suggestedSuccessPayment: 800 },
     ]
     const DATA = {
       levels: LEVELS,
@@ -3759,13 +3764,17 @@ console.log('\n[11b] 价格体系：论文等级推荐价 + 其他支出')
       })
 
     const text = textOf(panel())
-    assert(text.includes('JCR 1 区'), '列出 JCR 分区（1 区在最前）')
-    assert(text.includes('CCF-A'), '列出 CCF 类别')
-    assert(text.includes('1000 Token'), '总价来自服务器（1000 Token）')
-    assert(text.includes('200 Token') && text.includes('800 Token'), '押金 / 成功金也来自服务器（不按比例猜）')
+    assert(text.includes('一区期刊/CCF-A类'), '一区显示为「一区期刊/CCF-A类」')
+    assert(text.includes('二区期刊/CCF-B类'), '二区显示为「二区期刊/CCF-B类」')
+    assert(text.includes('三区期刊/CCF-C类'), '三区显示为「三区期刊/CCF-C类」')
+    assert(text.includes('四区期刊') && !text.includes('四区期刊/'), '四区没有 CCF 对应档')
+    assert(!text.includes('JCR 1 区'), '不再单列 JCR/CCF 两套行')
+    assertEq((text.match(/一区期刊/g) ?? []).length, 1, '只有 4 行价格（一区只出现一次）')
+    assert(text.includes('10000 Token'), '总价来自服务器（10000 Token）')
+    assert(text.includes('2000 Token') && text.includes('8000 Token'), '押金 / 成功金也来自服务器（不按比例猜）')
     // 用户 2026-12 要求：论文等级价**只展示 Token**，不显示人民币
     assert(!text.includes('≈ 人民币') && !text.includes('¥10,000'), '论文等级价只展示 Token（不画人民币）')
-    assert(text.includes('1000 Token') && text.includes('200 Token'), '表格里是 Token 金额')
+    assert(text.includes('10000 Token') && text.includes('2000 Token'), '表格里是 Token 金额')
     assert(text.includes('不是成交价') && text.includes('双方'), '注明"推荐价不是成交价，由双方协定"')
     assert(text.includes('发布研究工作') && text.includes('第 2 档'), '其他支出：发布阶梯（来自 /usage）')
     assert(text.includes('1 Token / 1 GB'), '其他支出：存储单价（来自 /usage）')
@@ -3784,11 +3793,143 @@ console.log('\n[11b] 价格体系：论文等级推荐价 + 其他支出')
     const rpcSrc = readFileSync(join(PKG, 'src', 'settings-rpc.ts'), 'utf8')
     assert(/case 'account\/pricing':/.test(rpcSrc), '宿主有 account/pricing 端点')
     assert(
-      /fetchFeeSuggestion\(base, apiKey, netOptions\(\), spec\)/.test(rpcSrc),
-      '等级价逐档问服务器 fee-suggestion（不抄价目表）',
+      /fetchFeeSuggestion\(base, apiKey, netOptions\(\), \{ system: 'JCR', level \}\)/.test(rpcSrc),
+      '等级价逐档（4 个 JCR 区）问服务器 fee-suggestion（不抄价目表）',
     )
+    assert(!/CCF_LEVELS/.test(rpcSrc), '价目不再单独请求 CCF 档（已并入一/二/三区）')
     assert(/fetchPriceGuide\(base, apiKey, netOptions\(\)\)/.test(rpcSrc), '同时取价目参考（汇率 / 区间）')
     assert(/fetchUsage\(base, apiKey, netOptions\(\)\)/.test(rpcSrc), '同时取用量（发布阶梯 / 存储单价）')
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * [11c] 【数据与服务】Tab（DCRM + 科研轨迹授权，协议 37）
+ *
+ * 钉四件事：
+ *   ① DCRM 从【账号】搬进独立面板，仍只走宿主端点；
+ *   ② 轨迹默认关闭、独立授权，文案写明"记录对话 / 工具调用 / 状态快照"；
+ *   ③ 逐工作区退出只对已识别的研究工作区出现；
+ *   ④ 未开启 / 已排除 / 旧宿主三种状态都说清，不画成"已生效"。
+ * ════════════════════════════════════════════════════════════════════════ */
+console.log('\n[11c] 数据与服务：DCRM + 科研轨迹授权')
+{
+  const ZH11C = (await import(join(PKG, 'src', 'client', 'i18n', 'zh.ts'))).zh
+  const t11c = (k, prm) => {
+    const tpl = ZH11C[k] ?? k
+    return prm ? tpl.replace(/\{(\w+)\}/g, (m, n) => (n in prm ? String(prm[n]) : m)) : tpl
+  }
+  let mod = null
+  try {
+    const code = readFileSync(join(PKG, 'lib', 'client.js'), 'utf8')
+    let captured = null
+    new Function('window', code)({ __ModuleLoader__: { load: (m) => { captured = m } } })
+    mod = captured.factory(createRequire(import.meta.url))
+  } catch (e) {
+    assert(false, `bundle 可在 node 求值：${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (mod) {
+    const expand = (node) => {
+      if (node !== null && typeof node === 'object' && !Array.isArray(node) && typeof node.type === 'function') {
+        try {
+          return expand(node.type(node.props ?? {}))
+        } catch {
+          return node
+        }
+      }
+      return node
+    }
+    const collect = (node, pred, out = []) => {
+      const n0 = expand(node)
+      if (n0 === null || n0 === undefined || typeof n0 !== 'object') return out
+      if (Array.isArray(n0)) {
+        for (const x of n0) collect(x, pred, out)
+        return out
+      }
+      if (pred(n0)) out.push(n0)
+      const kids = n0.props?.children
+      if (Array.isArray(kids)) for (const k of kids) collect(k, pred, out)
+      else collect(kids, pred, out)
+      return out
+    }
+    const textOf = (node) => {
+      const n0 = expand(node)
+      if (n0 === null || n0 === undefined || typeof n0 === 'boolean') return ''
+      if (typeof n0 === 'string' || typeof n0 === 'number') return String(n0)
+      if (Array.isArray(n0)) return n0.map(textOf).join('')
+      return textOf(n0.props?.children)
+    }
+    const GB = 1024 * 1024 * 1024
+    const ACTIVE = {
+      loggedIn: true,
+      captureEnabled: true,
+      captureEpoch: 1,
+      consentVersion: 'v1-2026-12',
+      requiredConsentVersion: 'v1-2026-12',
+      protocolVersion: '4.0',
+      maxBlobBytes: GB,
+      workspaceRecognized: true,
+      workspacePolicy: 'inherit_account',
+      effectiveActive: true,
+      captureMode: 'dsh_runtime_full',
+      pendingEvents: 3,
+      pendingBlobs: 2,
+      uploadedEvents: 10,
+      uploadedBlobs: 4,
+      lastUploadedAt: null,
+      lastCheckedAt: null,
+      lastError: null,
+    }
+    const panel = (over = {}) =>
+      mod.DataServicesPanel({
+        t: t11c,
+        decisionEnabled: true,
+        decisionBusy: false,
+        onDecision: () => {},
+        trajectory: ACTIVE,
+        phase: 'ready',
+        staleHost: false,
+        busyAction: null,
+        workspaceScoped: true,
+        error: null,
+        onConsent: () => {},
+        onWorkspacePolicy: () => {},
+        onFlush: () => {},
+        onRefresh: () => {},
+        ...over,
+      })
+
+    const text = textOf(panel())
+    assert(text.includes('决策辅助'), '面板里有决策辅助（DCRM）')
+    assert(text.includes('科研轨迹数据贡献'), '面板里有科研轨迹数据贡献')
+    assert(text.includes('记录对话、工具调用'), '文案写明记录对话 / 工具调用 / 状态快照')
+    assert(text.includes('已生效'), '授权开启时状态是"已生效"')
+    assert(text.includes('待上传 3') && text.includes('已上传 10'), '显示队列与已上传计数')
+    assert(text.includes('本工作区不参与轨迹采集'), '已识别工作区显示退出选项')
+
+    const off = textOf(panel({ trajectory: { ...ACTIVE, captureEnabled: false, effectiveActive: false } }))
+    assert(off.includes('未开启'), '未授权 → "未开启"')
+    const excluded = textOf(
+      panel({ trajectory: { ...ACTIVE, workspacePolicy: 'disabled', effectiveActive: false } }),
+    )
+    assert(excluded.includes('本工作区已排除'), '本工作区退出 → "已排除"')
+    const noWorkspace = textOf(
+      panel({ trajectory: { ...ACTIVE, workspaceRecognized: false } }),
+    )
+    assert(
+      noWorkspace.includes('在研究会话中打开本页') && !noWorkspace.includes('本工作区不参与轨迹采集'),
+      '非研究工作区不显示退出选项（说清去哪里设置）',
+    )
+    assert(noWorkspace.includes('账号已开启（本目录不采集）'), '非研究工作区不把状态画成"已生效"')
+    const scopedOff = textOf(panel({ workspaceScoped: false }))
+    assert(
+      !scopedOff.includes('本工作区不参与轨迹采集') && scopedOff.includes('在研究会话中打开本页'),
+      '无会话上下文不显示工作区退出（避免写错工作区）',
+    )
+    const stale = textOf(panel({ trajectory: null, phase: 'unavailable', staleHost: true }))
+    assert(stale.includes('重启'), '旧宿主 → 说"需重启"')
+    const offPanel = panel({ trajectory: { ...ACTIVE, captureEnabled: false, effectiveActive: false } })
+    const flushBtn = collect(offPanel, (n) => n.type === 'button' && textOf(n).includes('立即同步'))[0]
+    assert(flushBtn !== undefined && flushBtn.props.disabled === true, '未授权时「立即同步」禁用')
   }
 }
 

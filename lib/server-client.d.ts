@@ -42,7 +42,7 @@ export type FetchLike = (input: string, init?: {
      * 请求体。`FormData` 用于附件上传（multipart）——那时**不能**自己设
      * `content-type`，边界串由运行时生成。
      */
-    body?: string | FormData;
+    body?: string | FormData | Uint8Array;
     signal?: AbortSignal;
 }) => Promise<{
     ok: boolean;
@@ -1305,4 +1305,85 @@ export declare function requestGpuWorkspace(base: string, apiKey: string, hostId
  * 抛异常会让调用方把"没查成"误当成"空闲"（撞到别人的任务）或"繁忙"（白等）。
  */
 export declare function fetchGpuActivity(base: string, apiKey: string, hostId: string, options?: ServerRequestOptions): Promise<GpuActivity>;
+export interface TrajectoryCapability {
+    capture_enabled: boolean;
+    capture_epoch: number;
+    consent_version: string | null;
+    required_consent_version: string;
+    protocol_version: string;
+    max_batch_events: number;
+    max_blob_bytes: number;
+    max_event_payload_bytes: number;
+    consented_at: string | null;
+    revoked_at: string | null;
+}
+export interface TrajectoryBlobCheckResult {
+    existing: string[];
+    missing: string[];
+}
+export interface TrajectoryBlobUploadResult {
+    sha256: string;
+    status: 'stored' | 'duplicate';
+    raw_size_bytes: number;
+    stored_size_bytes: number;
+    content_encoding: string;
+}
+export interface TrajectoryEventBatchResultItem {
+    event_id: string;
+    status: 'accepted' | 'duplicate' | 'conflict' | 'rejected_epoch' | 'rejected_disabled' | 'rejected_invalid';
+    detail?: string | null;
+}
+export interface TrajectoryEventBatchResult {
+    capture_enabled: boolean;
+    capture_epoch: number;
+    accepted: number;
+    duplicate: number;
+    conflict: number;
+    rejected: number;
+    results: TrajectoryEventBatchResultItem[];
+}
+/** 会话摘要（服务器 `GET /trajectory/sessions`；撤回列表用）。 */
+export interface TrajectorySessionSummary {
+    id: string;
+    user_id: string;
+    is_mentor_at_capture: boolean;
+    user_roles_snapshot: string[];
+    client_session_id: string;
+    local_workspace_id: string;
+    server_workspace_id: string | null;
+    project_id: string | null;
+    client_host: string;
+    plugin_version: string;
+    host_version: string | null;
+    capture_mode: string;
+    observed_hooks: string[];
+    model: string | null;
+    capture_epoch: number;
+    event_count: number;
+    turn_count: number;
+    status: string;
+    started_at: string;
+    last_event_at: string;
+}
+/** 查询当前账号的轨迹采集授权（服务器 `GET /trajectory/capability`）。 */
+export declare function fetchTrajectoryCapability(base: string, apiKey: string, options?: ServerRequestOptions): Promise<TrajectoryCapability>;
+/** 更新授权（`PUT /trajectory/consent`）。关闭会停止采集；已上传的数据用会话撤回删除。 */
+export declare function updateTrajectoryConsent(base: string, apiKey: string, enabled: boolean, consentVersion?: string, options?: ServerRequestOptions): Promise<TrajectoryCapability>;
+/** 上传前的 blob 去重（`POST /trajectory/blobs/check`）。 */
+export declare function checkTrajectoryBlobs(base: string, apiKey: string, hashes: string[], options?: ServerRequestOptions): Promise<TrajectoryBlobCheckResult>;
+/** 上传一个内容寻址 blob（`POST /trajectory/blobs`，原始字节 + X-Blob-SHA256）。 */
+export declare function uploadTrajectoryBlob(base: string, apiKey: string, sha256: string, data: Uint8Array, meta?: {
+    contentEncoding?: 'gzip' | 'identity';
+    mimeType?: string;
+    captureEpoch?: number;
+}, options?: ServerRequestOptions): Promise<TrajectoryBlobUploadResult>;
+/** 批量上传事件（`POST /trajectory/events/batch`）。 */
+export declare function uploadTrajectoryEventsBatch(base: string, apiKey: string, events: unknown[], options?: ServerRequestOptions): Promise<TrajectoryEventBatchResult>;
+/** 我上传过的轨迹会话（撤回入口用）。 */
+export declare function fetchTrajectorySessions(base: string, apiKey: string, options?: ServerRequestOptions): Promise<TrajectorySessionSummary[]>;
+/** 撤回一个轨迹会话（`DELETE /trajectory/sessions/{id}`）。 */
+export declare function withdrawTrajectorySession(base: string, apiKey: string, sessionId: string, options?: ServerRequestOptions): Promise<{
+    id: string;
+    status: string;
+}>;
 //# sourceMappingURL=server-client.d.ts.map

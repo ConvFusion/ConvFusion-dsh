@@ -290,11 +290,37 @@ interface HostUsage {
   }
 }
 
+/** 【数据与服务】的轨迹状态（宿主 `trajectory/state` 的镜像）。 */
+interface HostTrajectoryStatus {
+  loggedIn: boolean
+  captureEnabled: boolean
+  captureEpoch: number
+  consentVersion: string | null
+  requiredConsentVersion: string
+  protocolVersion: string
+  maxBlobBytes: number
+  workspaceRecognized: boolean
+  workspacePolicy: 'inherit_account' | 'disabled'
+  effectiveActive: boolean
+  captureMode: string | null
+  pendingEvents: number
+  pendingBlobs: number
+  uploadedEvents: number
+  uploadedBlobs: number
+  lastUploadedAt: string | null
+  lastCheckedAt: string | null
+  lastError: string | null
+}
+
 /** 价格体系面板的**一档**（宿主 `account/pricing` 的镜像）。 */
 interface HostPricingLevel {
-  /** `JCR` 分区（1–4）或 `CCF` 类别（A–C）。 */
+  /** 当前固定是 `JCR` 分区（1–4）；`CCF` 已并入一/二/三区，不再单列。 */
   system: 'JCR' | 'CCF'
   level: number | string
+  /** 服务器给的行标签（"一区论文"…）；旧服务器 → `null`。 */
+  label?: string | null
+  /** 该行对应的 CCF 级别（A/B/C）；四区 / 旧服务器 → `null`。 */
+  ccfLevel?: string | null
   /** 服务器给的**推荐总价**（不是成交价）；`null` = 这一档没取到。 */
   suggestedFee: number | null
   /** 推荐押金（接受时冻结）；`null` = 没取到（不按比例猜）。 */
@@ -1280,16 +1306,6 @@ export function ConvFusionProjectSettings({
                 v{state.version}
               </span>
             ) : null}
-            {/*
-              构建标记：与 `v{version}` 并排 —— 版本号相同不代表是同一次构建
-              （插件改了前端、宿主还没重启时最容易骗人）。
-            */}
-            <span
-              style={{ fontSize: 11, color: 'var(--dsw-alias-label-tertiary)', opacity: 0.75 }}
-              title={t('community.build.tip')}
-            >
-              ui {__CLIENT_BUILD__}
-            </span>
             {update ? (
               <a
                 href={update.url || undefined}
@@ -3346,7 +3362,7 @@ export function CategoryFileTreeView({
  * 导师「出题」时的**挂牌价**这一行（发布 / 更新对话框里）。
  *
  * ```text
- * 挂牌价  [500 Token · JCR 4区 / CCF-C ▾]   ≈ ¥5,000
+ * 挂牌价  [1000 Token · 四区论文 ▾]   ≈ ¥10,000
  *         挂牌价只是标价：成交价仍按提案金额结算
  * ```
  *
@@ -3548,11 +3564,18 @@ export function PricingPanel({
         ) : (
           levels.map((item) => {
             const levelText = paperLevelText({ system: item.system, level: item.level })
+            const ccf = item.ccfLevel ? t('community.mentor.level.CCF', { level: item.ccfLevel }) : null
+            // 区名走本地化；CCF 对齐仍来自服务器（ccfLevel）。服务器换标签也不影响英文界面
+            const zoneKey = `community.pricing.zone.${String(item.level)}`
+            const zone = t(zoneKey)
+            const base =
+              zone !== zoneKey
+                ? zone
+                : item.label ?? (levelText ? t(levelText.key, levelText.params) : `${item.system}-${String(item.level)}`)
+            const label = ccf ? t('community.pricing.levelWithCcf', { label: base, ccf }) : base
             return (
               <div key={`${item.system}:${String(item.level)}`} style={{ ...rowStyle, fontSize: 11.5 }}>
-                <span style={{ ...S.listTitle, fontSize: 11.5 }}>
-                  {levelText ? t(levelText.key, levelText.params) : `${item.system}-${String(item.level)}`}
-                </span>
+                <span style={{ ...S.listTitle, fontSize: 11.5 }}>{label}</span>
                 <span>{item.suggestedFee === null ? pending : `${item.suggestedFee} Token`}</span>
                 <span>{item.suggestedDeposit === null ? pending : `${item.suggestedDeposit} Token`}</span>
                 <span>
@@ -3580,6 +3603,177 @@ export function PricingPanel({
         <div style={S.hint}>{t('community.pricing.unavailable')}</div>
       ) : !usage || !guide ? (
         <div style={S.hint}>{t('community.pricing.unknown')}</div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * 【数据与服务】Tab（账号卡片的第四个小 Tab）。
+ *
+ * 收纳两类**账号级数据开关**，因为它们回答的是同一个问题——"哪些数据会离开本机"：
+ * 1. **决策辅助（DCRM）**：原来在【账号】分支最后一行；搬到这里，避免和"账号/余额"混在一起。
+ * 2. **科研轨迹数据贡献**：默认关闭、独立授权；开启后只对已识别且未排除的研究工作区
+ *    记录对话、工具调用与状态快照，并后台上传。
+ *
+ * 纯视图（无 hook）：状态在 `CommunityTab` 里，离线自检可直接渲染。
+ */
+export function DataServicesPanel({
+  t,
+  decisionEnabled,
+  decisionBusy,
+  onDecision,
+  trajectory,
+  phase,
+  staleHost,
+  busyAction,
+  workspaceScoped,
+  error,
+  onConsent,
+  onWorkspacePolicy,
+  onFlush,
+  onRefresh,
+}: {
+  t: Translate
+  decisionEnabled: boolean
+  decisionBusy: boolean
+  onDecision: (enabled: boolean) => void
+  trajectory: HostTrajectoryStatus | null
+  phase: 'idle' | 'loading' | 'ready' | 'unavailable'
+  staleHost: boolean
+  busyAction: 'consent' | 'policy' | 'flush' | null
+  /** 有没有"当前会话"（没有就不给工作区级退出——避免写错工作区）。 */
+  workspaceScoped: boolean
+  /** 最近一次账号 / 轨迹类失败（DCRM 与轨迹共用；面板底部如实显示）。 */
+  error: { code: string; message: string } | null
+  onConsent: (enabled: boolean) => void
+  onWorkspacePolicy: (policy: 'inherit_account' | 'disabled') => void
+  onFlush: () => void
+  onRefresh: () => void
+}): JSX.Element {
+  const loading = phase === 'loading'
+  const pendingMark = loading ? '…' : '—'
+  const status = !trajectory
+    ? pendingMark
+    : !trajectory.captureEnabled
+      ? t('community.data.off')
+      : trajectory.workspacePolicy === 'disabled'
+        ? t('community.data.excluded')
+        : trajectory.workspaceRecognized
+          ? t('community.data.active')
+          : t('community.data.accountOnly')
+  const mode =
+    trajectory?.captureMode === 'dsh_runtime_full'
+      ? t('community.data.modeRuntime')
+      : trajectory?.captureMode ?? t('community.data.modePending')
+  const busy = busyAction !== null
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {/* ── 决策辅助（DCRM）────────────────────────────────────────── */}
+      <div style={S.listTitle}>{t('community.data.decisionTitle')}</div>
+      <label
+        htmlFor="convfusion-decision-assist"
+        style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}
+      >
+        <input
+          id="convfusion-decision-assist"
+          type="checkbox"
+          style={{ flex: '0 0 auto' }}
+          checked={decisionEnabled}
+          disabled={decisionBusy}
+          onChange={(event) => onDecision(event.currentTarget.checked)}
+        />
+        <span style={S.label}>{t('community.decisionAssist.title')}</span>
+        <span style={S.hint}>· {t('community.decisionAssist.description')}</span>
+      </label>
+      <div style={S.hint}>{t('community.decisionAssist.tip')}</div>
+
+      <div style={{ borderTop: '1px solid var(--dsw-alias-border-l1)' }} />
+
+      {/* ── 科研轨迹数据贡献 ────────────────────────────────────────── */}
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={S.listTitle}>{t('community.data.trajectoryTitle')}</span>
+        <span style={{ flex: '1 1 auto' }} />
+        <RefreshIconButton t={t} busy={loading} onClick={onRefresh} />
+      </div>
+
+      {trajectory && !trajectory.loggedIn ? (
+        <div style={S.hint}>{t('community.data.signIn')}</div>
+      ) : (
+        <>
+          <label
+            htmlFor="convfusion-trajectory-consent"
+            style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}
+          >
+            <input
+              id="convfusion-trajectory-consent"
+              type="checkbox"
+              style={{ flex: '0 0 auto' }}
+              checked={trajectory?.captureEnabled ?? false}
+              disabled={loading || busy}
+              onChange={(event) => onConsent(event.currentTarget.checked)}
+            />
+            <span style={S.label}>{t('community.data.trajectoryEnable')}</span>
+          </label>
+          <div style={S.hint}>{t('community.data.trajectoryDescription')}</div>
+
+          {workspaceScoped && trajectory?.workspaceRecognized ? (
+            <label
+              htmlFor="convfusion-trajectory-workspace"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}
+            >
+              <input
+                id="convfusion-trajectory-workspace"
+                type="checkbox"
+                style={{ flex: '0 0 auto' }}
+                checked={trajectory.workspacePolicy === 'disabled'}
+                disabled={loading || busy}
+                onChange={(event) => onWorkspacePolicy(event.currentTarget.checked ? 'disabled' : 'inherit_account')}
+              />
+              <span style={S.label}>{t('community.data.workspaceOptOut')}</span>
+            </label>
+          ) : (
+            <div style={S.hint}>{t('community.data.workspaceHint')}</div>
+          )}
+
+          <div style={S.hint}>
+            {t('community.data.status', {
+              status,
+              mode,
+              pending: trajectory ? String(trajectory.pendingEvents) : pendingMark,
+              uploaded: trajectory ? String(trajectory.uploadedEvents) : pendingMark,
+            })}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              style={{ ...S.ghostBtn, opacity: !trajectory?.captureEnabled || busy ? 0.55 : 1 }}
+              disabled={!trajectory?.captureEnabled || busy}
+              onClick={onFlush}
+            >
+              {busyAction === 'flush' ? t('community.data.flushing') : t('community.data.flush')}
+            </button>
+            {trajectory?.lastError ? (
+              <span style={{ ...S.hint, color: 'var(--dsw-alias-state-error-primary)' }}>
+                {trajectory.lastError}
+              </span>
+            ) : null}
+          </div>
+        </>
+      )}
+
+      {staleHost ? (
+        <div style={S.hint}>{t('community.data.staleHost')}</div>
+      ) : phase === 'unavailable' ? (
+        <div style={S.hint}>{t('community.data.unavailable')}</div>
+      ) : null}
+
+      {error ? (
+        <div style={{ ...S.inlineRow, color: 'var(--dsw-alias-state-error-primary)', fontSize: 11.5 }}>
+          <Badge tone="error">{error.code}</Badge>
+          <span style={{ flex: '1 1 240px', minWidth: 0 }}>{error.message}</span>
+        </div>
       ) : null}
     </div>
   )
@@ -6134,8 +6328,8 @@ export function CommunityTab({
   /** 最近一次账号类失败（登录 / 注册 / 验证）。宿主已经把它翻成可读中文。 */
   const [failure, setFailure] = React.useState<{ code: string; message: string } | null>(null)
 
-  /** 用户信息区的内部 Tab：账号（登录 / 已登录）、服务器设置、价格体系。 */
-  const [userTab, setUserTab] = React.useState<'account' | 'server' | 'pricing'>('account')
+  /** 用户信息区的内部 Tab：账号（登录 / 已登录）、服务器设置、价格体系、数据与服务。 */
+  const [userTab, setUserTab] = React.useState<'account' | 'server' | 'pricing' | 'data'>('account')
   /**
    * 用户信息卡是否**展开**。默认**折叠**（2026-10 用户要求）。
    *
@@ -6173,6 +6367,12 @@ export function CommunityTab({
   const pricingRequest = React.useRef(0)
   /** 宿主是旧的（没有 `account/pricing`）：说清"需重启"，不把面板画成空白。 */
   const [pricingStaleHost, setPricingStaleHost] = React.useState(false)
+  /* ── 【数据与服务】Tab（DCRM + 科研轨迹授权）────────────────────────── */
+  const [trajectoryStatus, setTrajectoryStatus] = React.useState<HostTrajectoryStatus | null>(null)
+  const [trajectoryPhase, setTrajectoryPhase] = React.useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+  const [trajectoryStaleHost, setTrajectoryStaleHost] = React.useState(false)
+  const [trajectoryBusy, setTrajectoryBusy] = React.useState<'consent' | 'policy' | 'flush' | null>(null)
+  const trajectoryRequest = React.useRef(0)
   const [serverDraft, setServerDraft] = React.useState(initial?.serverUrl ?? '')
   /**
    * 两个服务器快捷按钮的**连通性探测结果**（按环境记）。
@@ -8106,6 +8306,8 @@ export function CommunityTab({
     if (userOpen) void loadUsage()
     // 停在【价格体系】时，同一颗刷新按钮也要把价目重读一遍（平台调价后不必切 Tab）
     if (userTab === 'pricing') void loadPricing()
+    // 停在【数据与服务】时刷新授权状态（别处改了授权 / 队列有新数据）
+    if (userTab === 'data') void loadTrajectory(true)
   }
 
   /**
@@ -8165,6 +8367,84 @@ export function CommunityTab({
   }, [post])
 
   /**
+   * 读【数据与服务】的轨迹状态（需要登录；`sessionId` 让宿主定位到本会话的研究根）。
+   *
+   * 与价目同一套护栏：请求代次 + 账号 scope；失败保留上一次状态，`unknown-endpoint`
+   * 单独标出来（旧宿主）。
+   */
+  const loadTrajectory = React.useCallback(
+    async (refresh = false): Promise<void> => {
+      const scope = currentAccountScope.current
+      const request = ++trajectoryRequest.current
+      setTrajectoryPhase('loading')
+      setTrajectoryStaleHost(false)
+      const res = await post('trajectory/state', {
+        ...(session?.sessionId ? { sessionId: session.sessionId } : {}),
+        ...(refresh ? { refresh: true } : {}),
+      })
+      if (scope !== currentAccountScope.current || request !== trajectoryRequest.current) return
+      if (!res.ok) {
+        setTrajectoryPhase('unavailable')
+        setTrajectoryStaleHost(res.error?.code === 'unknown-endpoint')
+        return
+      }
+      setTrajectoryStatus((res.value as { status: HostTrajectoryStatus | null }).status ?? null)
+      setTrajectoryPhase('ready')
+    },
+    [post, session?.sessionId],
+  )
+
+  /** 轨迹的三个写操作共用同一个信封：失败说清原因，成功用宿主返回的状态回写。 */
+  const runTrajectoryAction = async (
+    kind: 'consent' | 'policy' | 'flush',
+    endpoint: string,
+    payload: Record<string, unknown>,
+  ): Promise<void> => {
+    if (trajectoryBusy !== null) return
+    setTrajectoryBusy(kind)
+    try {
+      const res = await post(endpoint, {
+        ...payload,
+        ...(session?.sessionId ? { sessionId: session.sessionId } : {}),
+      })
+      if (!res.ok) {
+        setFailure({ code: res.error?.code ?? 'unknown', message: res.error?.message ?? t('community.error.unknown') })
+        if (res.error?.code === 'unknown-endpoint') setTrajectoryStaleHost(true)
+        return
+      }
+      setTrajectoryStatus((res.value as { status: HostTrajectoryStatus | null }).status ?? null)
+      setTrajectoryPhase('ready')
+      setTrajectoryStaleHost(false)
+      setFailure(null)
+    } catch (e) {
+      setFailure({ code: 'transport', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setTrajectoryBusy(null)
+    }
+  }
+
+  /** 决策辅助（DCRM）开关：账号级、不联网（只落本机配置）。 */
+  const saveDecisionAssist = async (enabled: boolean): Promise<void> => {
+    setBusy(true)
+    try {
+      const res = await send('account/decision-assist', { enabled })
+      if (res.ok) {
+        const saved = res.value as { decisionAssistEnabled?: boolean }
+        setState((current) =>
+          current ? { ...current, decisionAssistEnabled: saved.decisionAssistEnabled !== false } : current,
+        )
+        setFailure(null)
+      } else {
+        setFailure({ code: res.error?.code ?? 'unknown', message: res.error?.message ?? t('community.error.unknown') })
+      }
+    } catch (e) {
+      setFailure({ code: 'transport', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  /**
    * 换账号 / 换服务器 → **先作废**仪表板上的旧数字。
    *
    * 不这么做的话，切到另一台服务器之后，"存储空间"会短暂（或永久，如果读不到）
@@ -8196,9 +8476,23 @@ export function CommunityTab({
     void loadPricing()
   }, [userOpen, account?.id, activeServer, userTab, loadPricing])
 
-  /** 退出登录后【价格体系】这个 Tab 会消失 → 当前选中的视图回落到【账号】，不留一个无主的空面板。 */
+  /** 换账号 / 换服务器 → 轨迹状态也一起作废（同 `usage` / `pricing`）。 */
   React.useEffect(() => {
-    if (!account && userTab === 'pricing') setUserTab('account')
+    setTrajectoryStatus(null)
+    setTrajectoryPhase('idle')
+    setTrajectoryStaleHost(false)
+    setTrajectoryBusy(null)
+  }, [account?.id, activeServer])
+
+  /** 只在**切到【数据与服务】**且已登录时联网；每次切回来都重读授权状态。 */
+  React.useEffect(() => {
+    if (!userOpen || !account || userTab !== 'data') return
+    void loadTrajectory()
+  }, [userOpen, account?.id, activeServer, userTab, loadTrajectory])
+
+  /** 退出登录后【价格体系】/【数据与服务】这两个 Tab 会消失 → 回落到【账号】，不留无主面板。 */
+  React.useEffect(() => {
+    if (!account && (userTab === 'pricing' || userTab === 'data')) setUserTab('account')
   }, [account, userTab])
 
   /**
@@ -8444,7 +8738,7 @@ export function CommunityTab({
              * 设置页只在**业务真的发生时**给提示：失败原因、空结果、待填字段、状态异常。
              */}
 
-            {/* 内部 Tab：小标签，切换"账号" / "服务器设置" / "价格体系" */}
+            {/* 内部 Tab：账号 / 服务器设置 / 价格体系 / 数据与服务 */}
             <div style={S.miniTabs}>
               <MiniTab active={userTab === 'account'} onClick={() => setUserTab('account')}>
                 {account ? t('community.tab.account') : t('community.tab.signIn')}
@@ -8459,6 +8753,12 @@ export function CommunityTab({
               {account ? (
                 <MiniTab active={userTab === 'pricing'} onClick={() => setUserTab('pricing')}>
                   {t('community.tab.pricing')}
+                </MiniTab>
+              ) : null}
+              {/* 第 4 个：数据与服务（DCRM + 科研轨迹授权；2026-12 用户指定排在价格体系之后） */}
+              {account ? (
+                <MiniTab active={userTab === 'data'} onClick={() => setUserTab('data')}>
+                  {t('community.tab.data')}
                 </MiniTab>
               ) : null}
             </div>
@@ -8736,6 +9036,26 @@ export function CommunityTab({
                 staleHost={pricingStaleHost}
                 onRefresh={() => void loadPricing()}
               />
+            ) : userTab === 'data' ? (
+              /* 【数据与服务】：决策辅助（DCRM）+ 科研轨迹数据贡献（独立授权、默认关闭）。 */
+              <DataServicesPanel
+                t={t}
+                decisionEnabled={state?.decisionAssistEnabled !== false}
+                decisionBusy={busy || phase === 'loading'}
+                onDecision={(enabled) => void saveDecisionAssist(enabled)}
+                trajectory={trajectoryStatus}
+                phase={trajectoryPhase}
+                staleHost={trajectoryStaleHost}
+                busyAction={trajectoryBusy}
+                workspaceScoped={Boolean(session?.sessionId)}
+                error={failure}
+                onConsent={(enabled) => void runTrajectoryAction('consent', 'trajectory/consent', { enabled })}
+                onWorkspacePolicy={(policy) =>
+                  void runTrajectoryAction('policy', 'trajectory/workspace-policy', { policy })
+                }
+                onFlush={() => void runTrajectoryAction('flush', 'trajectory/flush', {})}
+                onRefresh={() => void loadTrajectory(true)}
+              />
             ) : (
               /* 服务器设置：地址来自环境配置（开发 = 本机服务器，生产 = 线上） */
               <>
@@ -8847,59 +9167,6 @@ export function CommunityTab({
               </div>
             ) : null}
 
-            {/* 研究决策辅助（DCRM）开关：**卡片正文的最后一行**（2026-11 用户要求），
-                与上方账号行左对齐 —— 它属于这张账号卡的设置，不另起一块。
-                ⚠️ 布局：一整行（复选框 + 标题 + 一句短说明）。不要复用 `S.inlineRow`
-                （带 `flexWrap: 'wrap'`，长说明会把复选框挤到上一行）；完整说明放 `title`。 */}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
-              <input
-                id="convfusion-decision-assist"
-                type="checkbox"
-                style={{ flex: '0 0 auto' }}
-                checked={state?.decisionAssistEnabled !== false}
-                disabled={busy || phase === 'loading'}
-                onChange={(event) => {
-                  const enabled = event.currentTarget.checked
-                  setBusy(true)
-                  void send('account/decision-assist', { enabled })
-                    .then((res) => {
-                      if (res.ok) {
-                        const saved = res.value as { decisionAssistEnabled?: boolean }
-                        // 以**宿主返回的**状态回写（不回写就等于界面自己猜）
-                        setState((current) =>
-                          current ? { ...current, decisionAssistEnabled: saved.decisionAssistEnabled !== false } : current,
-                        )
-                        setFailure(null)
-                      } else {
-                        setFailure({ code: res.error?.code ?? 'unknown', message: res.error?.message ?? t('community.error.unknown') })
-                      }
-                    })
-                    .catch((e: unknown) => {
-                      setFailure({ code: 'transport', message: e instanceof Error ? e.message : String(e) })
-                    })
-                    .finally(() => setBusy(false))
-                }}
-              />
-              <label
-                htmlFor="convfusion-decision-assist"
-                title={t('community.decisionAssist.tip')}
-                style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0, cursor: 'pointer' }}
-              >
-                <span style={{ ...S.label, flex: '0 0 auto' }}>{t('community.decisionAssist.title')}</span>
-                <span
-                  style={{
-                    ...S.hint,
-                    flex: '0 1 auto',
-                    minWidth: 0,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap',
-                  }}
-                >
-                  · {t('community.decisionAssist.description')}
-                </span>
-              </label>
-            </div>
           </div>
         ) : null}
       </div>
@@ -9220,15 +9487,6 @@ export function CommunityTab({
        * 明细 + 续费说明 + 申请续费。刷新按钮同时重读**余额**与**申请记录**：
        * 管理员在服务器上批准之后，用户点一下就能看到余额变了、申请变成 APPROVED。
        */}
-      {/*
-        构建标记（`ui MMDD-HHmm`）：插件是"宿主启动时读 `lib/client.js`、浏览器按 rev 取模块"
-        的模型 —— 不重启宿主 / 不刷新页面时，页面可能还在跑旧代码。这一行让人**一眼**对齐
-        "我现在看的是哪一次构建"，比翻缓存、猜版本可靠（2026-11 排查时绕了三轮才想到）。
-      */}
-      <div style={{ ...S.hint, marginTop: 10, opacity: 0.7 }} title={t('community.build.tip')}>
-        {`ui ${__CLIENT_BUILD__}`}
-      </div>
-
       {/* ══ 退出登录确认（点账号行的 ⏏）════════════════════════════════════ */}
       {signOutOpen ? (
         <ModalBoundary id="signout">

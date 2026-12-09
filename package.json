@@ -1,6 +1,6 @@
 {
   "name": "dsh-convfusion",
-  "version": "0.8.1",
+  "version": "0.8.2",
   "engines": {
     "dsh": ">=0.2.0-rc.2 <0.3.0"
   },
@@ -35,6 +35,7 @@
     "verify:i18n": "node scripts/verify-i18n.mjs .",
     "verify:host-deps": "node scripts/verify-host-deps.mjs",
     "verify:settings": "node scripts/verify-settings-page.mjs .",
+    "verify:trajectory": "node scripts/verify-trajectory.mjs .",
     "verify:action-construction": "node scripts/verify-action-construction.mjs",
     "verify:paper-diagrams": "node scripts/verify-paper-diagrams.mjs",
     "verify:paper-gaps": "node scripts/verify-paper-gaps.mjs",

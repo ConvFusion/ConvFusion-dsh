@@ -7,10 +7,10 @@
 <p align="center"><strong>A research operating system plugin built for DeepSeek Harness</strong></p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-v0.8.1-4a43ea" alt="Version 0.8.1">
+  <img src="https://img.shields.io/badge/version-v0.8.2-4a43ea" alt="Version 0.8.2">
   <img src="https://img.shields.io/badge/DeepSeek_Harness-plugin-4a43ea" alt="DeepSeek Harness Plugin">
   <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-22c55e" alt="MIT License"></a>
-  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.8.1-6b7280" alt="Changelog"></a>
+  <a href="./CHANGELOG.md"><img src="https://img.shields.io/badge/changelog-v0.8.2-6b7280" alt="Changelog"></a>
 </p>
 
 <p align="center">
@@ -34,6 +34,7 @@ ConvFusion is a research operating system plugin built for DeepSeek Harness. It 
 - **Paper evolution support**: Treats papers as continuously evolving entities, with revision proposals, gap analysis, and version management
 - **Multiple output types**: Unified management of academic papers, patents, technical reports, presentations, and other research outputs
 - **GPU resource connection**: GPU hosts assigned to your ConvFusion.com account appear in the **GPU hosts** conversation tab — host and Tailscale share status, Docker workspace requests, and one SSH connection command with the host key pinned; the agent uses `research_gpu_hosts` to find hosts, check usage before launching (asks you when `busy`), and connect only through the host-generated SSH config. Private keys and API keys never reach the browser or the conversation
+- **Data & services**: the account card's fourth tab manages decision assistance (DCRM) and **research trajectory contribution**. Trajectory contribution is off by default, separately consented, limited to recognised non-excluded research workspaces, and uploaded through a private local queue; each workspace can opt out
 - **Native UI integration**: Provides a visual settings page with personalized skill customization
 
 ## 🚀 Installation
@@ -82,11 +83,13 @@ ConvFusion uses a standardized research workspace layout:
 ## 🔌 Connecting to ConvFusion.com (optional)
 
 > **ConvFusion-dsh executes research. ConvFusion.com connects research.**
-> Your research methods and prompts **always stay on this machine**; only research
-> progress (Research State) goes to the network.
+> By default your research methods and prompts **stay on this machine**; only research
+> progress (Research State) goes to the network. If you explicitly enable research
+> trajectory contribution under Data & services, dialogue and tool calls from research
+> sessions are uploaded too (off by default).
 
-The ConvFusion settings section has two tabs: **Local Methodology** (this machine only)
-and **ConvFusion.com** (the research network). The latter is the community / commercial
+The ConvFusion settings section has four tabs: **Local Methodology** (this machine only),
+**ConvFusion.com** (the research network), **GPU hosts**, and **System settings**. The latter is the community / commercial
 entry point: sign in, configure the server, browse research work from the network.
 
 ### Signing in
@@ -103,9 +106,10 @@ browser and never written into the conversation. Not signing in does not affect 
 feature; while signed out the research-work list shows clearly labelled **sample data** and
 cannot be acted on. Once signed in, the account row shows the current **Token balance**
 (click to refresh; paid reads such as a brief refresh it automatically). The expanded account
-card has three inner tabs — Account / Server / **Pricing**. Pricing lists the paper-level
-**recommended** prices (JCR 1–4 / CCF A–C, fetched per level from the server) plus the publish
-tier, storage, brief, deposit and token-value notes. **Recommended is not the deal price**: the
+card has four inner tabs — Account / Server / **Pricing** / **Data & services**. Pricing lists
+the paper-level **recommended** prices (zones 1–4, with CCF-A/B/C folded into zones 1/2/3,
+fetched per zone from the server) plus the publish tier, storage, brief, deposit and token-value
+notes. **Recommended is not the deal price**: the
 mentor and student agree the actual amount in the proposal.
 
 ### Publishing research to the network ("Find a mentor" / "Find students")
@@ -132,8 +136,11 @@ server, with independent state and attachment fingerprints.
 Published projects show **In the network**, and that badge follows the **server**: refreshing a
 list re-checks the server, so deleting a project or unpublishing it on the server clears the
 badge immediately (the matching local mapping is dropped or marked unpublished).
-**Only research progress is uploaded**: prompts, skill customizations, workflows and personal
-expertise always stay on this machine.
+**By default only research progress is uploaded**: prompts, skill customizations, workflows and
+personal expertise always stay on this machine. The one exception is research trajectory
+contribution, which the user must explicitly enable under Data & services; only then are
+dialogue, tool calls and research-state snapshots uploaded through the local queue. It is off
+by default and each workspace can opt out.
 
 The **research work's name shown on the network is the work's own name**: if there is a paper,
 the **paper title**; otherwise the **adopted research topic** from `project.md`; only when neither

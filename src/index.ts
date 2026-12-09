@@ -78,6 +78,11 @@ import { defineResearchCommand } from './research/commands.js'
 import { defineResearchTools } from './research/research-tools.js'
 import { isResearchWorkspace, researchWorkspaceOf, resolveWorkspace } from './research/workspace.js'
 import { resolveSessionWorkspace } from './research/session-workspace.js'
+import {
+  createTrajectoryService,
+  mountTrajectoryHooks,
+  type TrajectoryService,
+} from './research/trajectory.js'
 
 export const name = 'dsh-convfusion'
 export { Config }
@@ -378,6 +383,17 @@ export function apply(ctx: Context, liveConfig: Partial<LiveConfig> = {}): void 
   const { bridge, dispose: disposeBridge } = mountEventBridge(ctx)
   ctx.effect(() => disposeBridge, 'convfusion:runtime-events')
 
+  // ── 3b. 科研轨迹采集（**显式授权**后才工作；默认关闭）───────────────────
+  // 采集只在 turn 边界做本机同步入队；网络由后台 uploader 异步发。
+  // 授权在服务器（`/trajectory/consent`），本机只缓存 capability。
+  const trajectory: TrajectoryService = createTrajectoryService({
+    home: dirname(resolveCustomizationPath(currentConfig())),
+    getConfig: currentConfig,
+    env: process.env,
+    pluginVersion: pkg.version,
+  })
+  ctx.effect(() => mountTrajectoryHooks(ctx, trajectory), 'convfusion:trajectory')
+
   // ── 3b. 研究进展桥（每轮结束展示一次 Research Progress Snapshot）────────
   // 依据 `v2-Progress.md`：把"这一轮到底让研究前进了多少"显示在本轮对话末尾。
   // 用**已知事件类型** `user/message` + `form:'notice'` 追加（收起行 + 展开正文），
@@ -667,6 +683,9 @@ export function apply(ctx: Context, liveConfig: Partial<LiveConfig> = {}): void 
       version: pkg.version,
       // 「研究进展」按钮按**会话自己的工作区**判定是否研究项目（权威来源，见 session-workspace.ts）
       resolveSessionWorkspace: (sessionId) => resolveSessionWorkspace(ctx, sessionId),
+      // 【数据与服务】的轨迹状态：设置页没有会话身份时，退化为"最近一次研究根"
+      currentResearchWorkspace: resolveCurrentWorkspace,
+      trajectory,
       ...(connection && typeof connection.requestRejection === 'function'
         ? {
             reject: (req: {

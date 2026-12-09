@@ -102,6 +102,7 @@ import {
   writeWorkMarker,
 } from './research/work-identity.js'
 import type { SyncWatermarkStore } from './research/sync-watermarks.js'
+import type { TrajectoryService } from './research/trajectory.js'
 import type { SyncNoteStore } from './research/sync-note.js'
 import {
   CUSTOMIZABLE_SECTIONS,
@@ -141,7 +142,6 @@ import {
   fetchTokenBalance,
   asCcfLevel,
   asJcrLevel,
-  CCF_LEVELS,
   JCR_LEVELS,
   fetchWorkBrief,
   fetchWorkList,
@@ -171,7 +171,6 @@ import {
   type MentorshipContract,
   type MentorshipProposal,
   type PaperLevel,
-  type PaperLevelSystem,
   type ProjectDirection,
   type RechargeRequest,
   type ServerAccount,
@@ -913,6 +912,17 @@ export interface SettingsRpcDeps {
    */
   syncStore?: SyncWatermarkStore
   /**
+   * 科研轨迹采集服务（`research/trajectory.ts`）。
+   *
+   * 缺省 = 不能管理轨迹（旧宿主 / 精简装配）：`trajectory/*` 端点会拒绝，
+   * 而不是假装保存成功。
+   */
+  trajectory?: TrajectoryService
+  /**
+   * 当前研究根（设置页没有会话身份时的兜底；见 `ResearchContextService.workspace`）。
+   */
+  currentResearchWorkspace?: () => string
+  /**
    * 是否**优先**走分阶段上传（`v0.7.3`，服务器 `/projects/{id}/uploads`）。
    *
    * 缺省 `true`：真正的判据是"服务器支不支持"（`canUseStagedUploads()` 探一次并缓存），
@@ -1109,6 +1119,10 @@ async function fetchLatestRelease(
  * | `account/tokens` | `{}` | 重新读 Token 余额（登录后显示 / 花完 Token 后刷新） |
  * | `account/usage` | `{}` | 用量与配额（存储空间已用 / 总额 + 项目阶梯 + 下次发布花费）；读不到 = `usage:null` |
  * | `account/pricing` | `{}` | 【价格体系】一屏价目：逐档 `fee-suggestion`（等级推荐价 / 押金 / 成功金）+ `price-guide`（汇率 / 区间）+ `usage`（发布阶梯 / 存储单价）；只聚合已有接口 |
+ * | `trajectory/state` | `{ sessionId?, refresh? }` | 【数据与服务】轨迹状态：授权 / 采集模式 / 待上传 / 已上传 / 本工作区策略 |
+ * | `trajectory/consent` | `{ enabled, sessionId? }` | 账号级轨迹授权（写服务器 `PUT /trajectory/consent`）；独立于 DCRM |
+ * | `trajectory/workspace-policy` | `{ policy, sessionId? }` | 本工作区退出 / 恢复采集（写 `.convfusion/work.json`） |
+ * | `trajectory/flush` | `{ sessionId? }` | 立即同步本地队列（后台 uploader） |
  * | `account/recharge-request` | `{ amount, reason? }` | 提交**续费申请**（只记录意向，不改余额；管理员事后批准） |
  * | `account/recharge-requests` | `{}` | 查看**本人**的续费申请记录（判断有没有待处理的） |
  * | `work/mine` | `{}` | **本机**研究工作（有效研究项目的工作区；不联网、不需登录） |
@@ -1901,6 +1915,24 @@ export function createSettingsRpcHandler(
     }
   }
 
+  /**
+  * 解析【数据与服务】要操作的**研究根**。
+  *
+  * 会话内（社区 Tab）优先用该会话自己的工作区（权威）；设置页没有会话身份时，
+  * 退化为"最近一次解析出的研究根"。两者都不是研究根 → `undefined`（界面隐藏工作区级操作，
+  * 而不是写错工作区）。
+  */
+  const trajectoryWorkspaceRoot = (p: Record<string, unknown>): string | undefined => {
+    const sessionId = asString(p.sessionId)
+    const sessionWorkspace = sessionId ? deps.resolveSessionWorkspace?.(sessionId) : undefined
+    if (sessionWorkspace) {
+      const root = researchWorkspaceOf(sessionWorkspace)
+      return isResearchWorkspace(root) ? root : undefined
+    }
+    const fallback = deps.currentResearchWorkspace?.()
+    return fallback && isResearchWorkspace(fallback) ? fallback : undefined
+  }
+
   const dispatch = async (
     endpoint: string,
     payload: unknown,
@@ -2283,71 +2315,131 @@ export function createSettingsRpcHandler(
         /**
          * **平台价目**（账号卡片的【价格体系】Tab）。
          *
-         * 一次把一屏要的价格全取回来：
-         *   · **论文等级价** —— 逐档问服务器的 `fee-suggestion`（服务器
-         *     `PaperPriceCalculator`）：推荐总价 / 押金 / 成功金。这是**推荐价**，
-         *     不是成交价（实际金额由导师与学生双方在提案里协定）；
-         *   · **价目参考** —— `price-guide`（推荐区间、硬下限、汇率、档位名）；
-         *   · **其他支出** —— `usage`（发布阶梯价、存储单价）。
+         * 一屏四行：**一 / 二 / 三 / 四区论文**。每行的 CCF 对齐（A/B/C 或无）
+         * 由服务器的 `price-guide.tiers` 决定 —— 2026-12 服务器把 CCF 改为与
+         * 一/二/三区同价、四区无 CCF 对应，这里**不抄一份对齐表**，只按
+         * `jcr_level` 取服务器给的那一行。
          *
-         * 为什么逐档问 `fee-suggestion` 而不是拿 `price-guide.tiers` 本地乘比例：
-         * 押金比例与取整都是**服务器策略**，本地复算会在平台调比例那天悄悄对不上。
-         * 档位数固定（JCR 4 档 + CCF 3 档），7 个并发请求；只在打开这个 Tab 时取一次。
+         * 数字来源：
+         *   · 总价 / 押金 / 成功金 —— 逐行问 `fee-suggestion`（`PaperPriceCalculator`）；
+         *   · 行标签与 CCF 对齐 —— `price-guide.tiers`；
+         *   · 汇率 / 推荐区间 —— `price-guide`；
+         *   · 发布阶梯 / 存储单价 —— `usage`。
          *
-         * 失败策略：单档失败 → 该档留 `null`（界面画 `—`），不影响其余档；
-         * 全部失败、且连价目参考都拿不到 → 把服务器错误原样带出（登录失效 / 连不上）。
-         * 服务器没有新增任何接口，用的都是已有端点。
+         * 失败策略：单行失败 → 该行留 `null`（界面画 `—`），总价可退到 `price-guide.tokens`；
+         * 全部失败、且连价目参考都拿不到 → 把服务器错误原样带出。
+         * 服务器没有新增接口，用的都是已有端点。
          */
         case 'account/pricing': {
           const config = deps.getConfig()
           const apiKey = resolveConvFusionApiKey(config, env())
           if (!apiKey) return fail('not-configured', '尚未登录 ConvFusion.com。')
           const base = resolveServerUrl(config, env()).url
-          const specs: Array<{ system: PaperLevelSystem; level: number | string }> = [
-            ...JCR_LEVELS.map((level) => ({ system: 'JCR' as const, level })),
-            ...CCF_LEVELS.map((level) => ({ system: 'CCF' as const, level })),
-          ]
           /** 第一处失败（只有"全都失败"时才需要把它变成界面上的错误）。 */
           let firstError: unknown = null
-          const [quotes, guide, usage] = await Promise.all([
-            Promise.all(
-              specs.map(async (spec) => {
-                try {
-                  const s = await fetchFeeSuggestion(base, apiKey, netOptions(), spec)
-                  return {
-                    fee: s.suggestedFee,
-                    deposit: s.suggestedDeposit,
-                    success: s.suggestedSuccessPayment,
-                  }
-                } catch (e) {
-                  if (firstError === null) firstError = e
-                  return null
-                }
-              }),
-            ),
+          const [guide, usage, ...quotes] = await Promise.all([
             fetchPriceGuide(base, apiKey, netOptions()),
             fetchUsage(base, apiKey, netOptions()),
+            ...JCR_LEVELS.map(async (level) => {
+              try {
+                const s = await fetchFeeSuggestion(base, apiKey, netOptions(), { system: 'JCR', level })
+                return {
+                  fee: s.suggestedFee,
+                  deposit: s.suggestedDeposit,
+                  success: s.suggestedSuccessPayment,
+                }
+              } catch (e) {
+                if (firstError === null) firstError = e
+                return null
+              }
+            }),
           ])
           if (quotes.every((q) => q === null) && !guide) {
             if (firstError instanceof ServerError) return serverFail(firstError)
             return fail('internal', '暂时无法读取平台价目。')
           }
-          const levels = specs.map((spec, i) => {
+          /*
+           * 固定 4 行（一/二/三/四区），标签与 CCF 对齐取自服务器同一 jcr_level 的 tier。
+           * 服务器若改了价格或对齐关系，下一次打开这个 Tab 就跟着变。
+           */
+          const levels = JCR_LEVELS.map((level, i) => {
+            const tier = guide?.tiers.find((t) => t.jcrLevel === level)
             const quote = quotes[i]
-            // 某一档的 fee-suggestion 失败时，价目参考里同一等级的价可以顶上（只补总价，
-            // 押金/成功金仍是 `null` —— 那两个数不能靠比例猜）
-            const tier = guide?.tiers.find((tr) =>
-              spec.system === 'JCR' ? tr.jcrLevel === spec.level : tr.ccfLevel === spec.level,
-            )
             return {
-              system: spec.system,
-              level: spec.level,
-              suggestedFee: quote?.fee ?? tier?.tokens ?? null,
+              system: 'JCR' as const,
+              level,
+              /** 服务器给的行标签（"一区论文"…）；旧服务器没有 → `null`。 */
+              label: tier?.label || null,
+              /** 该行对应的 CCF 级别（A/B/C）；四区 / 旧服务器 → `null`。 */
+              ccfLevel: tier?.ccfLevel ?? null,
+              suggestedFee: quote?.fee ?? (tier && tier.tokens > 0 ? tier.tokens : null),
               suggestedDeposit: quote?.deposit ?? null,
               suggestedSuccessPayment: quote?.success ?? null,
             }
           })
           return { ok: true, value: { levels, guide, usage, fetchedAt: new Date().toISOString() } }
+        }
+
+        /* ── 科研轨迹数据贡献（服务器 v4.0；独立授权、默认关闭）────────────
+         *
+         * 这里只做"读状态 / 改授权 / 逐工作区退出 / 立即同步"四件事；
+         * 采集在 `research/trajectory.ts` 的 turn 事件里，上传由它自己的后台任务做。
+         */
+        case 'trajectory/state': {
+          const service = deps.trajectory
+          if (!service) return fail('trajectory-unavailable', '宿主尚未提供科研轨迹采集服务。')
+          try {
+            const status = await service.getStatus(trajectoryWorkspaceRoot(p), p.refresh === true)
+            return { ok: true, value: { status } }
+          } catch (e) {
+            return e instanceof ServerError ? serverFail(e) : fail('internal', e instanceof Error ? e.message : String(e))
+          }
+        }
+
+        case 'trajectory/consent': {
+          const service = deps.trajectory
+          if (!service) return fail('trajectory-unavailable', '宿主尚未提供科研轨迹采集服务。')
+          if (typeof p.enabled !== 'boolean') return fail('bad-request', '缺少 enabled（是否授权）。')
+          try {
+            const status = await service.setConsent(p.enabled, trajectoryWorkspaceRoot(p))
+            return { ok: true, value: { status } }
+          } catch (e) {
+            return e instanceof ServerError ? serverFail(e) : fail('internal', e instanceof Error ? e.message : String(e))
+          }
+        }
+
+        case 'trajectory/workspace-policy': {
+          const service = deps.trajectory
+          if (!service) return fail('trajectory-unavailable', '宿主尚未提供科研轨迹采集服务。')
+          /*
+           * 必须带会话身份：设置页没有"当前工作区"概念，退化到"最近一次研究根"可能把
+           * 退出策略写到**用户没想到的那个**工作区上。界面在无会话时也不显示这个开关。
+           */
+          const policySessionId = asString(p.sessionId)
+          if (!policySessionId) return fail('bad-request', '请从研究会话打开本页，再设置工作区采集策略。')
+          const policySessionWs = deps.resolveSessionWorkspace?.(policySessionId)
+          if (!policySessionWs) return fail('bad-request', '定位不到当前会话的工作区，请重新打开研究会话。')
+          const root = researchWorkspaceOf(policySessionWs)
+          if (!isResearchWorkspace(root)) return fail('bad-request', '当前不在研究工作区，无法设置本工作区的采集策略。')
+          const policy = p.policy === 'disabled' ? 'disabled' : p.policy === 'inherit_account' ? 'inherit_account' : null
+          if (!policy) return fail('bad-request', 'policy 只能是 disabled 或 inherit_account。')
+          try {
+            const status = service.setWorkspacePolicy(root, policy)
+            return { ok: true, value: { status } }
+          } catch (e) {
+            return fail('internal', e instanceof Error ? e.message : String(e))
+          }
+        }
+
+        case 'trajectory/flush': {
+          const service = deps.trajectory
+          if (!service) return fail('trajectory-unavailable', '宿主尚未提供科研轨迹采集服务。')
+          try {
+            const status = await service.flush(trajectoryWorkspaceRoot(p))
+            return { ok: true, value: { status } }
+          } catch (e) {
+            return e instanceof ServerError ? serverFail(e) : fail('internal', e instanceof Error ? e.message : String(e))
+          }
         }
 
         /**
