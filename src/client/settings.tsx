@@ -275,6 +275,12 @@ interface HostUsage {
   paidProjects: number
   /** 项目层级（阶梯号）。 */
   tier: number
+  /**
+   * 每几项已发布项目升一档（服务器 `projects_per_tier`）。
+   *
+   * `undefined` / `0` = 旧宿主不返回 → 界面不解释阶梯，只报"下次多少 Token"。
+   */
+  projectsPerTier?: number
   storage: {
     usedBytes: number
     capacityBytes: number
@@ -282,6 +288,35 @@ interface HostUsage {
     /** 每 N 字节 1 Token（扩容单价的分母）。 */
     bytesPerToken: number
   }
+}
+
+/** 价格体系面板的**一档**（宿主 `account/pricing` 的镜像）。 */
+interface HostPricingLevel {
+  /** `JCR` 分区（1–4）或 `CCF` 类别（A–C）。 */
+  system: 'JCR' | 'CCF'
+  level: number | string
+  /** 服务器给的**推荐总价**（不是成交价）；`null` = 这一档没取到。 */
+  suggestedFee: number | null
+  /** 推荐押金（接受时冻结）；`null` = 没取到（不按比例猜）。 */
+  suggestedDeposit: number | null
+  /** 推荐成功金（成果验证后支付）；`null` = 没取到。 */
+  suggestedSuccessPayment: number | null
+}
+
+/**
+ * 【价格体系】Tab 的数据（宿主 `account/pricing` 的镜像）。
+ *
+ * 全部数字来自服务器：等级价逐档问 `fee-suggestion`，汇率/区间来自 `price-guide`，
+ * 发布阶梯与存储单价来自 `/usage`。界面**不自带价目表** —— 平台调价那天写死的界面会撒谎。
+ */
+interface HostPricing {
+  levels: HostPricingLevel[]
+  /** 价目参考；`null` = 旧服务器 / 取不到（界面隐藏依赖它的行，不编造）。 */
+  guide: PriceGuideLike | null
+  /** 用量与配额；`null` = 取不到（发布/存储那两行不画）。 */
+  usage: HostUsage | null
+  /** 这一次读取的时间（ISO 8601）。 */
+  fetchedAt: string
 }
 
 /**
@@ -3413,6 +3448,143 @@ export function PriceGuideRow({
   )
 }
 
+/**
+ * 【价格体系】Tab（账号卡片，只读价目）。
+ *
+ * 一屏回答两个问题：**按论文等级该报多少**、**平台上还有哪些地方要花 Token**。
+ *
+ * 三条纪律：
+ * 1. **价格只有服务器有**：等级价逐档取自 `fee-suggestion`（服务器 `PaperPriceCalculator`），
+ *    汇率 / 区间取自 `price-guide`，发布阶梯与存储单价取自 `/usage` —— 客户端一个价目数字都不抄；
+ * 2. **推荐 ≠ 成交**：论文类条件的金额由双方在提案里协定，等级只是计价基础，
+ *    所以标题旁挂「推荐」徽章、表格下第一句就写清"不是成交价"；
+ * 3. **读不到就说读不到**：某一档没取到画 `—`，不按比例猜押金、不拿 0 兜底。
+ *
+ * 纯视图（无 hook）：状态在 `CommunityTab` 里，离线自检可以直接渲染并遍历产出的树。
+ */
+export function PricingPanel({
+  t,
+  data,
+  phase,
+  staleHost,
+  onRefresh,
+}: {
+  t: Translate
+  data: HostPricing | null
+  /** `idle` / `loading` / `ready` / `unavailable`（与账号卡片的 usage 同一种口径）。 */
+  phase: 'idle' | 'loading' | 'ready' | 'unavailable'
+  /** 旧宿主没有 `account/pricing` → 说"需重启"，不画成空表。 */
+  staleHost: boolean
+  onRefresh: () => void
+}): JSX.Element {
+  const guide = data?.guide ?? null
+  const usage = data?.usage ?? null
+  const levels = data?.levels ?? []
+  const loading = phase === 'loading'
+  const pending = loading ? '…' : '—'
+
+  /*
+   * 押金比例取自**服务器给的那一档**（`suggested_deposit / suggested_fee`），不写死 20%。
+   * 找到第一档"两个数都有"的即可 —— 比例是平台策略，对每一档都一样。
+   */
+  const withSplit = levels.find(
+    (l) => l.suggestedFee !== null && l.suggestedFee > 0 && l.suggestedDeposit !== null,
+  )
+  const percent =
+    withSplit && withSplit.suggestedFee !== null && withSplit.suggestedDeposit !== null
+      ? Math.round((withSplit.suggestedDeposit / withSplit.suggestedFee) * 100)
+      : null
+
+  const bytesPerToken = usage?.storage.bytesPerToken ?? 0
+  const gbPerToken = bytesPerToken > 0 ? bytesPerToken / GIB_BYTES : 0
+  const storageSize =
+    gbPerToken > 0
+      ? Number.isInteger(gbPerToken)
+        ? `${gbPerToken} GB`
+        : formatBytes(bytesPerToken)
+      : null
+
+  /** 「其他支出」的句子：能算的才画，缺数据的那一条不出现（而不是画 0 / 未知）。 */
+  const costLines: string[] = []
+  if (usage) {
+    costLines.push(t('community.pricing.publish', { tier: usage.tier, cost: usage.nextPublishCost }))
+    const perTier = usage.projectsPerTier ?? 0
+    if (perTier > 1) costLines.push(t('community.pricing.publishLadder', { perTier }))
+    if (storageSize) costLines.push(t('community.pricing.storage', { size: storageSize }))
+  }
+  // 简报单价：服务器目前没有"扣费前价格"的端点（只有扣完的 `charged_tokens`），
+  // 所以复用界面既有的「1 Token」文案，不在这里再抄一个数字。
+  costLines.push(t('community.pricing.brief', { cost: t('community.briefState.cost') }))
+  if (percent !== null) costLines.push(t('community.pricing.contract', { percent }))
+  const yuanOne = guide && guide.tokenValueFen > 0 ? formatTokenYuan(1, guide.tokenValueFen) : null
+  if (yuanOne) costLines.push(t('community.pricing.tokenValue', { yuan: yuanOne }))
+
+  // 等级价只展示 Token（用户 2026-12 要求：不显示人民币数）—— 汇率只留在「其他支出」的 Token 面值一行
+  const cells = '1.3fr 1fr 1fr 1fr'
+  const rowStyle: React.CSSProperties = {
+    display: 'grid',
+    gridTemplateColumns: cells,
+    gap: 8,
+    alignItems: 'baseline',
+  }
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={S.listTitle}>{t('community.pricing.levelsTitle')}</span>
+        <Badge tone="neutral">{t('community.pricing.recommended')}</Badge>
+        <span style={{ flex: '1 1 auto' }} />
+        <RefreshIconButton t={t} busy={loading} onClick={onRefresh} />
+      </div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div style={{ ...rowStyle, ...S.hint }}>
+          <span>{t('community.pricing.level')}</span>
+          <span>{t('community.pricing.fee')}</span>
+          <span>{t('community.pricing.deposit')}</span>
+          <span>{t('community.pricing.success')}</span>
+        </div>
+        {levels.length === 0 ? (
+          <div style={S.hint}>{pending}</div>
+        ) : (
+          levels.map((item) => {
+            const levelText = paperLevelText({ system: item.system, level: item.level })
+            return (
+              <div key={`${item.system}:${String(item.level)}`} style={{ ...rowStyle, fontSize: 11.5 }}>
+                <span style={{ ...S.listTitle, fontSize: 11.5 }}>
+                  {levelText ? t(levelText.key, levelText.params) : `${item.system}-${String(item.level)}`}
+                </span>
+                <span>{item.suggestedFee === null ? pending : `${item.suggestedFee} Token`}</span>
+                <span>{item.suggestedDeposit === null ? pending : `${item.suggestedDeposit} Token`}</span>
+                <span>
+                  {item.suggestedSuccessPayment === null ? pending : `${item.suggestedSuccessPayment} Token`}
+                </span>
+              </div>
+            )
+          })
+        )}
+      </div>
+
+      <div style={S.hint}>{t('community.pricing.negotiable')}</div>
+      <div style={S.hint}>{t('community.pricing.equivalence')}</div>
+
+      <div style={{ ...S.listTitle, marginTop: 4 }}>{t('community.pricing.other')}</div>
+      {costLines.map((line, i) => (
+        <div key={i} style={S.hint}>
+          · {line}
+        </div>
+      ))}
+
+      {staleHost ? (
+        <div style={S.hint}>{t('community.pricing.staleHost')}</div>
+      ) : phase === 'unavailable' ? (
+        <div style={S.hint}>{t('community.pricing.unavailable')}</div>
+      ) : !usage || !guide ? (
+        <div style={S.hint}>{t('community.pricing.unknown')}</div>
+      ) : null}
+    </div>
+  )
+}
+
 export function PublishDialog({
   t,
   data,
@@ -5962,8 +6134,8 @@ export function CommunityTab({
   /** 最近一次账号类失败（登录 / 注册 / 验证）。宿主已经把它翻成可读中文。 */
   const [failure, setFailure] = React.useState<{ code: string; message: string } | null>(null)
 
-  /** 用户信息区的内部 Tab：账号（登录 / 已登录）与服务器设置。 */
-  const [userTab, setUserTab] = React.useState<'account' | 'server'>('account')
+  /** 用户信息区的内部 Tab：账号（登录 / 已登录）、服务器设置、价格体系。 */
+  const [userTab, setUserTab] = React.useState<'account' | 'server' | 'pricing'>('account')
   /**
    * 用户信息卡是否**展开**。默认**折叠**（2026-10 用户要求）。
    *
@@ -5990,6 +6162,17 @@ export function CommunityTab({
   const [storagePurchaseScope, setStoragePurchaseScope] = React.useState<string | null>(null)
   /** 宿主是旧的（没有 `account/usage` → unknown-endpoint）：要把"需重启"说出来。 */
   const [usageStaleHost, setUsageStaleHost] = React.useState(false)
+  /* ── 【价格体系】Tab 的数据（账号卡片，只读价目）───────────────────────
+   *
+   * 与 `usage` 同一套口径：只在**展开 + 已登录 + 切到这个 Tab** 时读一次；
+   * 失败保留上一次的数据（网络抖动不该把一屏价格变成空白），`phase` 只表达状态。
+   */
+  const [pricing, setPricing] = React.useState<HostPricing | null>(null)
+  const [pricingPhase, setPricingPhase] = React.useState<'idle' | 'loading' | 'ready' | 'unavailable'>('idle')
+  /** `account/pricing` 的请求代次（只认最后一次回包）。 */
+  const pricingRequest = React.useRef(0)
+  /** 宿主是旧的（没有 `account/pricing`）：说清"需重启"，不把面板画成空白。 */
+  const [pricingStaleHost, setPricingStaleHost] = React.useState(false)
   const [serverDraft, setServerDraft] = React.useState(initial?.serverUrl ?? '')
   /**
    * 两个服务器快捷按钮的**连通性探测结果**（按环境记）。
@@ -7921,6 +8104,8 @@ export function CommunityTab({
     setBusy(false)
     // 刷新身份顺带刷新仪表板（存储 / 项目阶梯也变了的话，这一下就对上）
     if (userOpen) void loadUsage()
+    // 停在【价格体系】时，同一颗刷新按钮也要把价目重读一遍（平台调价后不必切 Tab）
+    if (userTab === 'pricing') void loadPricing()
   }
 
   /**
@@ -7955,6 +8140,31 @@ export function CommunityTab({
   }, [post])
 
   /**
+   * 读**平台价目**（【价格体系】Tab：论文等级价 + 其他支出）。
+   *
+   * 与 `loadUsage` 同一套护栏：请求代次 + 账号 scope —— 换账号 / 换服务器之后，
+   * 上一份价目不许落到新账号的界面上（那会显示"别人的档位"）。
+   *
+   * 失败**保留**上一次的价格（网络抖一下不该让一屏价格变空白）；`phase` 只表达状态，
+   * 而 `unknown-endpoint`（旧宿主）单独标出来，让界面说"需重启"。
+   */
+  const loadPricing = React.useCallback(async (): Promise<void> => {
+    const scope = currentAccountScope.current
+    const request = ++pricingRequest.current
+    setPricingPhase('loading')
+    setPricingStaleHost(false)
+    const res = await post('account/pricing', {})
+    if (scope !== currentAccountScope.current || request !== pricingRequest.current) return
+    if (!res.ok) {
+      setPricingPhase('unavailable')
+      setPricingStaleHost(res.error?.code === 'unknown-endpoint')
+      return
+    }
+    setPricing(res.value as HostPricing)
+    setPricingPhase('ready')
+  }, [post])
+
+  /**
    * 换账号 / 换服务器 → **先作废**仪表板上的旧数字。
    *
    * 不这么做的话，切到另一台服务器之后，"存储空间"会短暂（或永久，如果读不到）
@@ -7972,6 +8182,24 @@ export function CommunityTab({
     if (!userOpen || !account) return
     void loadUsage()
   }, [userOpen, account?.id, activeServer, loadUsage])
+
+  /** 换账号 / 换服务器 → 价目也一起作废（同 `usage`：不许显示上一个账号的档位）。 */
+  React.useEffect(() => {
+    setPricing(null)
+    setPricingPhase('idle')
+    setPricingStaleHost(false)
+  }, [account?.id, activeServer])
+
+  /** 只在**切到【价格体系】**且已登录时联网；每次切回来都重读（服务器调价后立刻对上）。 */
+  React.useEffect(() => {
+    if (!userOpen || !account || userTab !== 'pricing') return
+    void loadPricing()
+  }, [userOpen, account?.id, activeServer, userTab, loadPricing])
+
+  /** 退出登录后【价格体系】这个 Tab 会消失 → 当前选中的视图回落到【账号】，不留一个无主的空面板。 */
+  React.useEffect(() => {
+    if (!account && userTab === 'pricing') setUserTab('account')
+  }, [account, userTab])
 
   /**
    * 单独刷新 Token 余额。
@@ -8216,7 +8444,7 @@ export function CommunityTab({
              * 设置页只在**业务真的发生时**给提示：失败原因、空结果、待填字段、状态异常。
              */}
 
-            {/* 内部 Tab：两个小标签，切换"账号"与"服务器设置" */}
+            {/* 内部 Tab：小标签，切换"账号" / "服务器设置" / "价格体系" */}
             <div style={S.miniTabs}>
               <MiniTab active={userTab === 'account'} onClick={() => setUserTab('account')}>
                 {account ? t('community.tab.account') : t('community.tab.signIn')}
@@ -8224,6 +8452,15 @@ export function CommunityTab({
               <MiniTab active={userTab === 'server'} onClick={() => setUserTab('server')}>
               
                 {t('community.tab.server')}</MiniTab>
+              {/*
+                【价格体系】只对已登录可见：价目要经服务器读取（`fee-suggestion` / `price-guide`），
+                未登录时给一个点进去只能说"请先登录"的 Tab 是纯噪音。
+              */}
+              {account ? (
+                <MiniTab active={userTab === 'pricing'} onClick={() => setUserTab('pricing')}>
+                  {t('community.tab.pricing')}
+                </MiniTab>
+              ) : null}
             </div>
 
             {userTab === 'account' ? (
@@ -8487,6 +8724,18 @@ export function CommunityTab({
                   ) : null}
                 </>
               )
+            ) : userTab === 'pricing' ? (
+              /*
+               * 【价格体系】只读价目：论文等级推荐价（逐档来自服务器 `fee-suggestion`）
+               * + 其他支出说明。全部数字由服务器给，界面不自带价目表。
+               */
+              <PricingPanel
+                t={t}
+                data={pricing}
+                phase={pricingPhase}
+                staleHost={pricingStaleHost}
+                onRefresh={() => void loadPricing()}
+              />
             ) : (
               /* 服务器设置：地址来自环境配置（开发 = 本机服务器，生产 = 线上） */
               <>

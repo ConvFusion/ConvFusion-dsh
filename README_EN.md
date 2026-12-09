@@ -102,7 +102,11 @@ The credential is stored **locally** (DSH settings user layer). It is never retu
 browser and never written into the conversation. Not signing in does not affect any local
 feature; while signed out the research-work list shows clearly labelled **sample data** and
 cannot be acted on. Once signed in, the account row shows the current **Token balance**
-(click to refresh; paid reads such as a brief refresh it automatically).
+(click to refresh; paid reads such as a brief refresh it automatically). The expanded account
+card has three inner tabs — Account / Server / **Pricing**. Pricing lists the paper-level
+**recommended** prices (JCR 1–4 / CCF A–C, fetched per level from the server) plus the publish
+tier, storage, brief, deposit and token-value notes. **Recommended is not the deal price**: the
+mentor and student agree the actual amount in the proposal.
 
 ### Publishing research to the network ("Find a mentor" / "Find students")
 

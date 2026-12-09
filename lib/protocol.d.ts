@@ -248,8 +248,16 @@
  *   · 新增工具 **`research_gpu_hosts`**（list / connection / activity）。
  *   旧宿主没有这些端点 → `unknown-endpoint`，GPU tab 不注册、设置页也不提示；
  *   而新界面**依赖**它们才能工作，所以升号让"宿主需重启"说出来。
+ *
+ * - `36`：**账号卡片的【价格体系】Tab**（只读价目）。
+ *   · 新增 **`account/pricing`**：一次返回论文等级价（逐档 `fee-suggestion`）、
+ *     价目参考（`price-guide`）与用量（`/usage`，发布阶梯价 / 存储单价）。
+ *     只调用**已有**服务器端点，不要求服务器改动；
+ *   · 账号卡片的内部 Tab 从「账号 / 服务器设置」变成「账号 / 服务器设置 / 价格体系」。
+ *   旧宿主没有这个端点 → `unknown-endpoint`；界面把该 Tab 画成"需重启宿主"，
+ *   而不是安静的空白（用户会以为平台没定价）。所以升号。
  */
-export declare const HOST_PROTOCOL = 35;
+export declare const HOST_PROTOCOL = 36;
 /** 状态响应里的协议字段名（两边共用，避免拼错）。 */
 export declare const HOST_PROTOCOL_FIELD = "protocol";
 //# sourceMappingURL=protocol.d.ts.map

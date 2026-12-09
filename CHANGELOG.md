@@ -2,6 +2,29 @@
 
 ## v0.8.1
 
+### 新增：【价格体系】Tab（账号卡片，协议 36）
+
+科V社区的 ConvFusion.com 账号卡片展开后多一个小 Tab：**价格体系**。一屏回答
+"按论文等级该报多少"与"平台上还有哪些地方要花 Token"。
+
+- **论文等级价（JCR 1–4 / CCF A–C）**：逐档向服务器
+  `GET /mentorship-proposals/fee-suggestion` 取推荐总价 / 押金 / 成功金
+  （服务器 `PaperPriceCalculator`），**只展示 Token 金额，不显示人民币**
+  （用户 2026-12 要求）。**明确注明这是推荐价格，不是成交价** ——
+  实际金额由导师与学生双方在提案里协定。
+- **其他支出**：发布阶梯价（`/usage` 的 `tier` / `next_publish_cost` /
+  `projects_per_tier`）、存储扩容单价（`bytes_per_token`）、简报首次读取、
+  指导押金比例（取自 `fee-suggestion`，不写死 20%）；人民币换算只保留
+  这里的「Token 面值」一行（`price-guide.token_value_fen`）。
+- **服务器不改**：宿主新端点 `account/pricing` 只聚合**已有**服务器接口
+  （`fee-suggestion` / `price-guide` / `/usage`），服务器不需要任何改动。
+- **读不到就说读不到**：某一档没取到画 `—`，不按比例猜押金、不拿 0 兜底；
+  旧宿主没有该端点（`unknown-endpoint`）→ 明确提示需重启宿主，不留空白。
+- **协议 36**：旧宿主没有 `account/pricing`，新界面据此提示"宿主需重启"。
+- 验证：`verify-settings-page.mjs` 新增 [11b] 段，离线渲染面板并断言
+  等级价来自服务器、"推荐 ≠ 成交"、五类支出来源、缺数据不编造；
+  `verify-i18n` / `verify-server-login` / `verify-mentorship-files` 全绿。
+
 ### 改进：论文示意图从「线框图」升级为「软质描边」版式
 
 `research_schematic` 此前的默认观感是白底黑框 + 粗体标题 + 灰描述，本质上只是线框图。

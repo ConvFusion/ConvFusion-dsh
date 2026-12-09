@@ -636,6 +636,7 @@ export declare function compareVersions(a: string, b: string): number;
  * | `account/logout` | `{}` | 清除凭据（账号信息随之消失） |
  * | `account/tokens` | `{}` | 重新读 Token 余额（登录后显示 / 花完 Token 后刷新） |
  * | `account/usage` | `{}` | 用量与配额（存储空间已用 / 总额 + 项目阶梯 + 下次发布花费）；读不到 = `usage:null` |
+ * | `account/pricing` | `{}` | 【价格体系】一屏价目：逐档 `fee-suggestion`（等级推荐价 / 押金 / 成功金）+ `price-guide`（汇率 / 区间）+ `usage`（发布阶梯 / 存储单价）；只聚合已有接口 |
  * | `account/recharge-request` | `{ amount, reason? }` | 提交**续费申请**（只记录意向，不改余额；管理员事后批准） |
  * | `account/recharge-requests` | `{}` | 查看**本人**的续费申请记录（判断有没有待处理的） |
  * | `work/mine` | `{}` | **本机**研究工作（有效研究项目的工作区；不联网、不需登录） |

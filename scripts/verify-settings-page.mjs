@@ -382,12 +382,12 @@ console.log('\n[1e] 三个 Tab：本地研究方法 / ConvFusion.com / 系统设
   // 代价是失去可见文案 → title 与 aria-label 缺一不可（读屏与悬浮都靠它）。
   assert(/iconBtn: \{[\s\S]{0,320}?width: 26,[\s\S]{0,80}?height: 26,/.test(src), '有固定方形的图标按钮样式')
   // 刷新抽成一个组件：账号行 + 研究工作**四个** Tab（我的 / 可指导 / 可加入 / 指导中）
-  // + Token 余额弹窗 = 6 处
+  // + Token 余额弹窗 + 价格体系面板 = 7 处
   assert(src.includes('function RefreshIconButton('), '刷新图标按钮是独立组件')
   assertEq(
     (src.match(/<RefreshIconButton /g) ?? []).length,
-    6,
-    '六处都在用它（账号 + 四个 Tab + 余额弹窗）',
+    7,
+    '七处都在用它（账号 + 四个 Tab + 余额弹窗 + 价格体系）',
   )
   assert(
     /title=\{busy \? t\('community\.action\.loading'\) : t\('community\.action\.refresh'\)\}[\s\S]{0,120}?aria-label=\{t\('community\.action\.refresh'\)\}/.test(src),
@@ -426,6 +426,20 @@ console.log('\n[1e] 三个 Tab：本地研究方法 / ConvFusion.com / 系统设
   assert(cardHeads <= 2, `ConvFusion.com 最多两张卡片（用户信息卡 + 研究工作卡），实际 ${cardHeads}`)
   assert(/S\.miniTabs/.test(community) && /<MiniTab/.test(community), '用户信息区用内部 Tabs（账号 / 服务器设置）')
   dictHas('community.tab.server', '服务器设置', 'Server', '第二个内部 Tab')
+  // ── 价格体系：账号卡片的第三个内部 Tab（协议 36）──
+  // 只读价目：等级价逐档来自服务器 `fee-suggestion`，其他支出说明来自 `/usage` + `price-guide`。
+  assert(
+    /community\.tab\.pricing/.test(community) && /userTab === 'pricing'/.test(community),
+    '账号卡片有【价格体系】Tab',
+  )
+  assert(
+    /<PricingPanel/.test(community) && /account\/pricing/.test(community),
+    '价格体系面板走 account/pricing（宿主聚合已有服务器端点）',
+  )
+  assert(
+    /community\.pricing\.negotiable/.test(community),
+    '面板注明"推荐价不是成交价，由导师与学生双方协定"',
+  )
   assert((community.match(/S\.field/g) ?? []).length === 0, '不再用大块 S.field 排表单（改用行内 compactInput）')
   assert(/compactInput/.test(community), '登录 / 注册输入框用行内紧凑样式')
   assert(/inviteOpen/.test(community) && /setInviteOpen/.test(community), '邀请码注册是折叠的次要入口')
@@ -3591,8 +3605,8 @@ console.log('\n[11] 导师出题：挂牌价（价目来自服务器 + 自定义
     assert(/priceChanged/.test(rpcSrc), '复用项目时按需改价（PUT asking_fee）')
     const protoSrc = readFileSync(join(PKG, 'src', 'protocol.ts'), 'utf8')
     assert(
-      /export const HOST_PROTOCOL = 35/.test(protoSrc),
-      '协议升到 35（35 GPU 资源连接；34 存储购买 + 后台上传任务；33 截断二次确认展开）',
+      /export const HOST_PROTOCOL = 36/.test(protoSrc),
+      '协议升到 36（36 价格体系；35 GPU 资源连接；34 存储购买 + 后台上传任务）',
     )
   }
 }
@@ -3652,6 +3666,129 @@ console.log('\n[12] 挂牌价被别人看见：发现列表卡片 + 提案行')
       return null
     }
     assert(typeof SC.fetchPriceGuide === 'function', '宿主有价目参考接口')
+  }
+}
+
+/* ════════════════════════════════════════════════════════════════════════
+ * [11b] 【价格体系】Tab（账号卡片，协议 36）
+ *
+ * 钉四件事：
+ *   ① 论文等级价**逐档来自服务器**（`fee-suggestion`），不是客户端价目表；
+ *   ② 明确写清"推荐价 ≠ 成交价，由导师与学生双方协定"（用户要求）；
+ *   ③ 其他支出（发布阶梯 / 存储 / 简报 / 押金 / 汇率）在同一屏说明；
+ *   ④ 读不到就说读不到：缺价画 `—`、旧宿主说"需重启"，不画 0。
+ * ════════════════════════════════════════════════════════════════════════ */
+console.log('\n[11b] 价格体系：论文等级推荐价 + 其他支出')
+{
+  const ZH11B = (await import(join(PKG, 'src', 'client', 'i18n', 'zh.ts'))).zh
+  const t11b = (k, prm) => {
+    const tpl = ZH11B[k] ?? k
+    return prm ? tpl.replace(/\{(\w+)\}/g, (m, n) => (n in prm ? String(prm[n]) : m)) : tpl
+  }
+  let mod = null
+  try {
+    const code = readFileSync(join(PKG, 'lib', 'client.js'), 'utf8')
+    let captured = null
+    new Function('window', code)({ __ModuleLoader__: { load: (m) => { captured = m } } })
+    mod = captured.factory(createRequire(import.meta.url))
+  } catch (e) {
+    assert(false, `bundle 可在 node 求值：${e instanceof Error ? e.message : String(e)}`)
+  }
+  if (mod) {
+    const expand = (node) => {
+      if (node !== null && typeof node === 'object' && !Array.isArray(node) && typeof node.type === 'function') {
+        try {
+          return expand(node.type(node.props ?? {}))
+        } catch {
+          return node
+        }
+      }
+      return node
+    }
+    const textOf = (node) => {
+      const n0 = expand(node)
+      if (n0 === null || n0 === undefined || typeof n0 === 'boolean') return ''
+      if (typeof n0 === 'string' || typeof n0 === 'number') return String(n0)
+      if (Array.isArray(n0)) return n0.map(textOf).join('')
+      return textOf(n0.props?.children)
+    }
+
+    const GB = 1024 * 1024 * 1024
+    const GUIDE = {
+      minAllowed: 1,
+      recommendedMin: 500,
+      recommendedMax: 1000,
+      tokenValueFen: 1000,
+      tiers: [
+        { jcrLevel: 1, ccfLevel: 'A', label: 'JCR 1区 / CCF-A', tokens: 1000 },
+        { jcrLevel: 2, ccfLevel: null, label: 'JCR 2区', tokens: 800 },
+        { jcrLevel: 3, ccfLevel: 'B', label: 'JCR 3区 / CCF-B', tokens: 600 },
+        { jcrLevel: 4, ccfLevel: 'C', label: 'JCR 4区 / CCF-C', tokens: 500 },
+      ],
+    }
+    /** 服务器会返回的 7 档（JCR 1–4 + CCF A–C），押金 20% 由服务器算好。 */
+    const LEVELS = [
+      { system: 'JCR', level: 1, suggestedFee: 1000, suggestedDeposit: 200, suggestedSuccessPayment: 800 },
+      { system: 'JCR', level: 2, suggestedFee: 800, suggestedDeposit: 160, suggestedSuccessPayment: 640 },
+      { system: 'JCR', level: 3, suggestedFee: 600, suggestedDeposit: 120, suggestedSuccessPayment: 480 },
+      { system: 'JCR', level: 4, suggestedFee: 500, suggestedDeposit: 100, suggestedSuccessPayment: 400 },
+      { system: 'CCF', level: 'A', suggestedFee: 1000, suggestedDeposit: 200, suggestedSuccessPayment: 800 },
+      { system: 'CCF', level: 'B', suggestedFee: 600, suggestedDeposit: 120, suggestedSuccessPayment: 480 },
+      { system: 'CCF', level: 'C', suggestedFee: 500, suggestedDeposit: 100, suggestedSuccessPayment: 400 },
+    ]
+    const DATA = {
+      levels: LEVELS,
+      guide: GUIDE,
+      usage: {
+        nextPublishCost: 2,
+        paidProjects: 4,
+        tier: 2,
+        projectsPerTier: 3,
+        storage: { usedBytes: 0, capacityBytes: GB, availableBytes: GB, bytesPerToken: GB },
+      },
+      fetchedAt: '2026-12-09T00:00:00.000Z',
+    }
+    const panel = (over = {}) =>
+      mod.PricingPanel({
+        t: t11b,
+        data: DATA,
+        phase: 'ready',
+        staleHost: false,
+        onRefresh: () => {},
+        ...over,
+      })
+
+    const text = textOf(panel())
+    assert(text.includes('JCR 1 区'), '列出 JCR 分区（1 区在最前）')
+    assert(text.includes('CCF-A'), '列出 CCF 类别')
+    assert(text.includes('1000 Token'), '总价来自服务器（1000 Token）')
+    assert(text.includes('200 Token') && text.includes('800 Token'), '押金 / 成功金也来自服务器（不按比例猜）')
+    // 用户 2026-12 要求：论文等级价**只展示 Token**，不显示人民币
+    assert(!text.includes('≈ 人民币') && !text.includes('¥10,000'), '论文等级价只展示 Token（不画人民币）')
+    assert(text.includes('1000 Token') && text.includes('200 Token'), '表格里是 Token 金额')
+    assert(text.includes('不是成交价') && text.includes('双方'), '注明"推荐价不是成交价，由双方协定"')
+    assert(text.includes('发布研究工作') && text.includes('第 2 档'), '其他支出：发布阶梯（来自 /usage）')
+    assert(text.includes('1 Token / 1 GB'), '其他支出：存储单价（来自 /usage）')
+    assert(text.includes('简报'), '其他支出：简报')
+    assert(text.includes('20%'), '其他支出：押金比例（来自 fee-suggestion）')
+    assert(text.includes('Token 面值') && text.includes('¥10'), '其他支出：Token 面值（汇率只在这一行）')
+
+    // ④ 缺数据不编造：没有价目参考 → 不画人民币；旧宿主 → 说"需重启"
+    const noGuide = textOf(panel({ data: { ...DATA, guide: null } }))
+    assert(noGuide.includes('部分价格未能读取'), '缺价目参考 → 说"未能读取"（不编造）')
+    assert(!noGuide.includes('¥'), '没有汇率就不画人民币')
+    const stale = textOf(panel({ data: null, phase: 'unavailable', staleHost: true }))
+    assert(stale.includes('重启'), '旧宿主 → 说"需重启"，不留空白')
+
+    // ⑤ 宿主：价格只来自服务器，界面一个价目数字都不抄
+    const rpcSrc = readFileSync(join(PKG, 'src', 'settings-rpc.ts'), 'utf8')
+    assert(/case 'account\/pricing':/.test(rpcSrc), '宿主有 account/pricing 端点')
+    assert(
+      /fetchFeeSuggestion\(base, apiKey, netOptions\(\), spec\)/.test(rpcSrc),
+      '等级价逐档问服务器 fee-suggestion（不抄价目表）',
+    )
+    assert(/fetchPriceGuide\(base, apiKey, netOptions\(\)\)/.test(rpcSrc), '同时取价目参考（汇率 / 区间）')
+    assert(/fetchUsage\(base, apiKey, netOptions\(\)\)/.test(rpcSrc), '同时取用量（发布阶梯 / 存储单价）')
   }
 }
 

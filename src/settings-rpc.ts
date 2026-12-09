@@ -141,6 +141,8 @@ import {
   fetchTokenBalance,
   asCcfLevel,
   asJcrLevel,
+  CCF_LEVELS,
+  JCR_LEVELS,
   fetchWorkBrief,
   fetchWorkList,
   fetchWorkSummary,
@@ -169,6 +171,7 @@ import {
   type MentorshipContract,
   type MentorshipProposal,
   type PaperLevel,
+  type PaperLevelSystem,
   type ProjectDirection,
   type RechargeRequest,
   type ServerAccount,
@@ -1105,6 +1108,7 @@ async function fetchLatestRelease(
  * | `account/logout` | `{}` | 清除凭据（账号信息随之消失） |
  * | `account/tokens` | `{}` | 重新读 Token 余额（登录后显示 / 花完 Token 后刷新） |
  * | `account/usage` | `{}` | 用量与配额（存储空间已用 / 总额 + 项目阶梯 + 下次发布花费）；读不到 = `usage:null` |
+ * | `account/pricing` | `{}` | 【价格体系】一屏价目：逐档 `fee-suggestion`（等级推荐价 / 押金 / 成功金）+ `price-guide`（汇率 / 区间）+ `usage`（发布阶梯 / 存储单价）；只聚合已有接口 |
  * | `account/recharge-request` | `{ amount, reason? }` | 提交**续费申请**（只记录意向，不改余额；管理员事后批准） |
  * | `account/recharge-requests` | `{}` | 查看**本人**的续费申请记录（判断有没有待处理的） |
  * | `work/mine` | `{}` | **本机**研究工作（有效研究项目的工作区；不联网、不需登录） |
@@ -2274,6 +2278,76 @@ export function createSettingsRpcHandler(
           const base = resolveServerUrl(config, env()).url
           const usage = await fetchUsage(base, apiKey, netOptions())
           return { ok: true, value: { usage } }
+        }
+
+        /**
+         * **平台价目**（账号卡片的【价格体系】Tab）。
+         *
+         * 一次把一屏要的价格全取回来：
+         *   · **论文等级价** —— 逐档问服务器的 `fee-suggestion`（服务器
+         *     `PaperPriceCalculator`）：推荐总价 / 押金 / 成功金。这是**推荐价**，
+         *     不是成交价（实际金额由导师与学生双方在提案里协定）；
+         *   · **价目参考** —— `price-guide`（推荐区间、硬下限、汇率、档位名）；
+         *   · **其他支出** —— `usage`（发布阶梯价、存储单价）。
+         *
+         * 为什么逐档问 `fee-suggestion` 而不是拿 `price-guide.tiers` 本地乘比例：
+         * 押金比例与取整都是**服务器策略**，本地复算会在平台调比例那天悄悄对不上。
+         * 档位数固定（JCR 4 档 + CCF 3 档），7 个并发请求；只在打开这个 Tab 时取一次。
+         *
+         * 失败策略：单档失败 → 该档留 `null`（界面画 `—`），不影响其余档；
+         * 全部失败、且连价目参考都拿不到 → 把服务器错误原样带出（登录失效 / 连不上）。
+         * 服务器没有新增任何接口，用的都是已有端点。
+         */
+        case 'account/pricing': {
+          const config = deps.getConfig()
+          const apiKey = resolveConvFusionApiKey(config, env())
+          if (!apiKey) return fail('not-configured', '尚未登录 ConvFusion.com。')
+          const base = resolveServerUrl(config, env()).url
+          const specs: Array<{ system: PaperLevelSystem; level: number | string }> = [
+            ...JCR_LEVELS.map((level) => ({ system: 'JCR' as const, level })),
+            ...CCF_LEVELS.map((level) => ({ system: 'CCF' as const, level })),
+          ]
+          /** 第一处失败（只有"全都失败"时才需要把它变成界面上的错误）。 */
+          let firstError: unknown = null
+          const [quotes, guide, usage] = await Promise.all([
+            Promise.all(
+              specs.map(async (spec) => {
+                try {
+                  const s = await fetchFeeSuggestion(base, apiKey, netOptions(), spec)
+                  return {
+                    fee: s.suggestedFee,
+                    deposit: s.suggestedDeposit,
+                    success: s.suggestedSuccessPayment,
+                  }
+                } catch (e) {
+                  if (firstError === null) firstError = e
+                  return null
+                }
+              }),
+            ),
+            fetchPriceGuide(base, apiKey, netOptions()),
+            fetchUsage(base, apiKey, netOptions()),
+          ])
+          if (quotes.every((q) => q === null) && !guide) {
+            if (firstError instanceof ServerError) return serverFail(firstError)
+            return fail('internal', '暂时无法读取平台价目。')
+          }
+          const levels = specs.map((spec, i) => {
+            const quote = quotes[i]
+            // 某一档的 fee-suggestion 失败时，价目参考里同一等级的价可以顶上（只补总价，
+            // 押金/成功金仍是 `null` —— 那两个数不能靠比例猜）
+            const tier = guide?.tiers.find((tr) =>
+              spec.system === 'JCR' ? tr.jcrLevel === spec.level : tr.ccfLevel === spec.level,
+            )
+            return {
+              system: spec.system,
+              level: spec.level,
+              suggestedFee: quote?.fee ?? tier?.tokens ?? null,
+              suggestedDeposit: quote?.deposit ?? null,
+              suggestedSuccessPayment: quote?.success ?? null,
+            }
+          })
+          return { ok: true, value: { levels, guide, usage, fetchedAt: new Date().toISOString() } }
         }
 
         /**

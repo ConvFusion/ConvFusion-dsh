@@ -1175,6 +1175,13 @@ export interface ServerUsage {
   paidProjects: number
   /** 项目层级（阶梯号）。 */
   tier: number
+  /**
+   * 每几项已发布项目升一档（服务器 `projects_per_tier`，当前 3）。
+   *
+   * `0` = 服务器这一版不返回该字段（界面不解释阶梯，只报"下次多少 Token"）。
+   * 它是**解释阶梯**用的，计费本身仍只认 `next_publish_cost`。
+   */
+  projectsPerTier: number
   storage: {
     usedBytes: number
     capacityBytes: number
@@ -1200,6 +1207,8 @@ export async function fetchUsage(
       nextPublishCost: asNumber(projects.next_publish_cost, 0),
       paidProjects: asNumber(projects.paid_alive, 0),
       tier: asNumber(projects.tier, 1),
+      // 阶梯解释（0 = 旧服务器不返回）：计费只认 `next_publish_cost`，这个只给界面说明用
+      projectsPerTier: asNumber(projects.projects_per_tier, 0),
       storage: {
         usedBytes: asNumber(storage.used_bytes, 0),
         capacityBytes: asNumber(storage.capacity_bytes, 0),

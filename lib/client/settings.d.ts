@@ -215,6 +215,12 @@ interface HostUsage {
     paidProjects: number;
     /** 项目层级（阶梯号）。 */
     tier: number;
+    /**
+     * 每几项已发布项目升一档（服务器 `projects_per_tier`）。
+     *
+     * `undefined` / `0` = 旧宿主不返回 → 界面不解释阶梯，只报"下次多少 Token"。
+     */
+    projectsPerTier?: number;
     storage: {
         usedBytes: number;
         capacityBytes: number;
@@ -222,6 +228,33 @@ interface HostUsage {
         /** 每 N 字节 1 Token（扩容单价的分母）。 */
         bytesPerToken: number;
     };
+}
+/** 价格体系面板的**一档**（宿主 `account/pricing` 的镜像）。 */
+interface HostPricingLevel {
+    /** `JCR` 分区（1–4）或 `CCF` 类别（A–C）。 */
+    system: 'JCR' | 'CCF';
+    level: number | string;
+    /** 服务器给的**推荐总价**（不是成交价）；`null` = 这一档没取到。 */
+    suggestedFee: number | null;
+    /** 推荐押金（接受时冻结）；`null` = 没取到（不按比例猜）。 */
+    suggestedDeposit: number | null;
+    /** 推荐成功金（成果验证后支付）；`null` = 没取到。 */
+    suggestedSuccessPayment: number | null;
+}
+/**
+ * 【价格体系】Tab 的数据（宿主 `account/pricing` 的镜像）。
+ *
+ * 全部数字来自服务器：等级价逐档问 `fee-suggestion`，汇率/区间来自 `price-guide`，
+ * 发布阶梯与存储单价来自 `/usage`。界面**不自带价目表** —— 平台调价那天写死的界面会撒谎。
+ */
+interface HostPricing {
+    levels: HostPricingLevel[];
+    /** 价目参考；`null` = 旧服务器 / 取不到（界面隐藏依赖它的行，不编造）。 */
+    guide: PriceGuideLike | null;
+    /** 用量与配额；`null` = 取不到（发布/存储那两行不画）。 */
+    usage: HostUsage | null;
+    /** 这一次读取的时间（ISO 8601）。 */
+    fetchedAt: string;
 }
 /**
  * 一条续费申请（宿主 `account/recharge-requests` 的镜像）。
@@ -698,6 +731,29 @@ export declare function PriceGuideRow({ t, direction, guide, options, mode, toke
     onSelectPreset: (tokens: number) => void;
     onSelectCustom: () => void;
     onText: (next: string) => void;
+}): JSX.Element;
+/**
+ * 【价格体系】Tab（账号卡片，只读价目）。
+ *
+ * 一屏回答两个问题：**按论文等级该报多少**、**平台上还有哪些地方要花 Token**。
+ *
+ * 三条纪律：
+ * 1. **价格只有服务器有**：等级价逐档取自 `fee-suggestion`（服务器 `PaperPriceCalculator`），
+ *    汇率 / 区间取自 `price-guide`，发布阶梯与存储单价取自 `/usage` —— 客户端一个价目数字都不抄；
+ * 2. **推荐 ≠ 成交**：论文类条件的金额由双方在提案里协定，等级只是计价基础，
+ *    所以标题旁挂「推荐」徽章、表格下第一句就写清"不是成交价"；
+ * 3. **读不到就说读不到**：某一档没取到画 `—`，不按比例猜押金、不拿 0 兜底。
+ *
+ * 纯视图（无 hook）：状态在 `CommunityTab` 里，离线自检可以直接渲染并遍历产出的树。
+ */
+export declare function PricingPanel({ t, data, phase, staleHost, onRefresh, }: {
+    t: Translate;
+    data: HostPricing | null;
+    /** `idle` / `loading` / `ready` / `unavailable`（与账号卡片的 usage 同一种口径）。 */
+    phase: 'idle' | 'loading' | 'ready' | 'unavailable';
+    /** 旧宿主没有 `account/pricing` → 说"需重启"，不画成空表。 */
+    staleHost: boolean;
+    onRefresh: () => void;
 }): JSX.Element;
 export declare function PublishDialog({ t, data, selection, remember, expanded, busy, progress, 
 /** 对话框内的失败提示（`null` = 没有）：展开重取计划失败时不能只写到列表页去。 */

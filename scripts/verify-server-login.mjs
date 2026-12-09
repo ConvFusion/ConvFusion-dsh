@@ -1351,6 +1351,96 @@ section('[6c3] 用量与配额（account/usage）')
 }
 
 /* ════════════════════════════════════════════════════════════════════════
+ * 6c5. 平台价目（account/pricing —— 【价格体系】Tab，协议 36）
+ *
+ * 三件事：
+ *   ① 等级价**逐档**问服务器的 `fee-suggestion`（JCR 1–4 + CCF A–C = 7 档），
+ *      押金 / 成功金也照抄服务器，不按比例算；
+ *   ② 同时取 `price-guide`（汇率 / 区间）与 `/usage`（发布阶梯 / 存储单价）；
+ *   ③ 单档失败 → 只让那一档降级（总价可退到价目参考，押金/成功金留 null），
+ *      全部失败才把服务器错误报出来 —— 不能拿 0 或猜出来的数顶替。
+ * ════════════════════════════════════════════════════════════════════════ */
+section('[6c5] 平台价目（account/pricing）')
+{
+  const GB = 1024 * 1024 * 1024
+  const GUIDE = {
+    min_allowed: 1,
+    recommended_min: 500,
+    recommended_max: 1000,
+    token_value_fen: 1000,
+    tiers: [
+      { jcr_level: 1, ccf_level: 'A', label: 'JCR 1区 / CCF-A', tokens: 1000 },
+      { jcr_level: 2, ccf_level: null, label: 'JCR 2区', tokens: 800 },
+      { jcr_level: 3, ccf_level: 'B', label: 'JCR 3区 / CCF-B', tokens: 600 },
+      { jcr_level: 4, ccf_level: 'C', label: 'JCR 4区 / CCF-C', tokens: 500 },
+    ],
+  }
+  const USAGE = {
+    projects: { next_publish_cost: 2, paid_alive: 4, tier: 2, projects_per_tier: 3 },
+    storage: { used_bytes: 0, capacity_bytes: GB, available_bytes: GB, bytes_per_token: GB },
+  }
+  const priceOf = (url) => {
+    const m = /fee-suggestion\?(jcr_level|ccf_level)=(.+)$/.exec(url)
+    if (!m) return null
+    const level = m[1] === 'jcr_level' ? Number(m[2]) : m[2]
+    return level === 1 || level === 'A' ? 1000 : level === 2 ? 800 : level === 3 || level === 'B' ? 600 : 500
+  }
+  const host = (feeFail = () => false) =>
+    makeHost({
+      config: { convfusionApiKey: KEY },
+      handler: async (call) => {
+        if (call.url.includes('/mentorship/price-guide')) return { status: 200, body: GUIDE }
+        if (call.url.endsWith('/api/v1/usage')) return { status: 200, body: USAGE }
+        const total = priceOf(call.url)
+        if (total === null) return { status: 404, body: err('RESOURCE_NOT_FOUND', 'nope') }
+        if (feeFail(call.url)) return { status: 500, body: err('INTERNAL', 'boom') }
+        return {
+          status: 200,
+          body: {
+            suggested_fee: total,
+            suggested_deposit: Math.round(total * 0.2),
+            suggested_success_payment: total - Math.round(total * 0.2),
+          },
+        }
+      },
+    })
+
+  const h = host()
+  const res = await h.handler('account/pricing', {})
+  assert(res.ok, 'account/pricing 可用')
+  assertEq(res.value.levels.length, 7, 'JCR 1–4 + CCF A–C 共 7 档')
+  assertEq(res.value.levels[0].suggestedFee, 1000, 'JCR 1 区总价来自 fee-suggestion')
+  assertEq(res.value.levels[0].suggestedDeposit, 200, '押金来自 fee-suggestion（不按比例算）')
+  assertEq(res.value.levels[0].suggestedSuccessPayment, 800, '成功金来自 fee-suggestion')
+  assertEq(res.value.levels[4].system, 'CCF', '第 5 档起是 CCF 类别')
+  assertEq(res.value.levels[4].level, 'A', 'CCF-A 也在价目里')
+  assertEq(res.value.guide.tokenValueFen, 1000, '带出汇率（≈¥ 换算用）')
+  assertEq(res.value.usage.projectsPerTier, 3, '带出发布阶梯（解释档位用）')
+  assertEq(res.value.usage.storage.bytesPerToken, GB, '带出存储单价')
+  assertEq(h.calls.length, 9, '7 档 fee-suggestion + price-guide + usage = 9 次')
+  keyLeak(res.value, 'account/pricing')
+
+  // 单档失败：总价退到价目参考，押金/成功金留 null（不猜比例）
+  const partial = await host((url) => url.includes('jcr_level=1')).handler('account/pricing', {})
+  assert(partial.ok, '单档失败不影响整体')
+  assertEq(partial.value.levels[0].suggestedFee, 1000, '失败档的总价用 price-guide 顶上')
+  assertEq(partial.value.levels[0].suggestedDeposit, null, '失败档的押金留 null（不按比例猜）')
+  assertEq(partial.value.levels[1].suggestedDeposit, 160, '其余档不受影响')
+
+  // 全部失败：把服务器错误原样带出（登录失效是用户能动作的那一类）
+  const allFail = makeHost({
+    config: { convfusionApiKey: KEY },
+    handler: async () => ({ status: 401, body: err('API_KEY_REVOKED', 'revoked') }),
+  })
+  assertEq((await allFail.handler('account/pricing', {})).error.code, 'invalid-key', '全部失败 → invalid-key（不画空价目）')
+
+  // 未登录：本地拒绝，不发请求
+  const anon = makeHost()
+  assertEq((await anon.handler('account/pricing', {})).error.code, 'not-configured', '未登录问价目 → not-configured')
+  assertEq(anon.calls.length, 0, '未登录不发请求')
+}
+
+/* ════════════════════════════════════════════════════════════════════════
  * 6c2. 续费申请（account/recharge-request + account/recharge-requests）
  *
  * 服务器 `POST /tokens/recharge-requests` **只记意向、不改余额**（管理员事后批准才发

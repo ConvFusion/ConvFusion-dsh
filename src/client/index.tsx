@@ -82,6 +82,11 @@ export { SignOutConfirmDialog } from './settings.js'
  * 自定义可填 / 非法时把原因说清"这些只有遍历产出的树才算数。
  */
 export { PriceGuideRow, askingFeeText } from './settings.js'
+/**
+ * 【价格体系】面板（纯视图）：离线自检直接渲染，断言"等级价来自服务器 / 推荐不等于成交 /
+ * 其他支出说明齐全"这些只有遍历产出的树才算数。
+ */
+export { PricingPanel } from './settings.js'
 export { defaultPriceOf, priceOptionsOf, normalizePrice, validatePrice, formatTokenYuan } from './price-guide.js'
 export {
   canDownloadProposal,
