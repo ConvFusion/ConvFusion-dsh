@@ -32,4 +32,4 @@ import React from 'react';
 export declare function ModalBoundary({ id, children, }: {
     id: string;
     children: React.ReactNode;
-}): JSX.Element;
+}): React.JSX.Element;

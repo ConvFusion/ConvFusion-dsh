@@ -67,11 +67,11 @@ function inline(tokens: MdInline[]): React.ReactNode[] {
 }
 
 /** 一段（可含换行）的行内文本。 */
-function Inline({ text }: { text: string }): JSX.Element {
+function Inline({ text }: { text: string }): React.JSX.Element {
   return <>{inline(parseInline(text))}</>
 }
 
-function Block({ block }: { block: MdBlock }): JSX.Element {
+function Block({ block }: { block: MdBlock }): React.JSX.Element {
   switch (block.kind) {
     case 'heading':
       return (
@@ -190,7 +190,7 @@ function Block({ block }: { block: MdBlock }): JSX.Element {
 }
 
 /** 渲染一段 Markdown 正文（空文本渲染成空）。 */
-export function Markdown({ text }: { text: string | null | undefined }): JSX.Element | null {
+export function Markdown({ text }: { text: string | null | undefined }): React.JSX.Element | null {
   if (!text || text.trim() === '') return null
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0 }}>

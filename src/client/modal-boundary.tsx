@@ -37,7 +37,7 @@ export function ModalBoundary({
 }: {
   id: string
   children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   React.useEffect(() => {
     enterModal(id)
     return () => exitModal(id)

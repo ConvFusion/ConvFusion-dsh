@@ -44,7 +44,7 @@ interface ButtonProps {
 }
 
 /** 会话头部的「GPU 主机」按钮。 */
-export function ConvFusionGpuButton({ t }: ButtonProps): JSX.Element {
+export function ConvFusionGpuButton({ t }: ButtonProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null)
@@ -192,7 +192,7 @@ export function ConvFusionGpuButton({ t }: ButtonProps): JSX.Element {
 }
 
 /** GPU 芯片图标（16×16，跟随文字色；与 Codex 客户端同一套线条）。 */
-function GpuIcon(): JSX.Element {
+function GpuIcon(): React.JSX.Element {
   return (
     <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="3.5" y="3.5" width="9" height="9" rx="1.75" stroke="currentColor" strokeWidth="1.35" />

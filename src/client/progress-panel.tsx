@@ -243,7 +243,7 @@ interface PanelProps {
  * `--dsw-alias-state-business-primary` = `#4176e6`）。写错名字的 token 会**静默**落到
  * 兜底值上（2026-09 实测：面板因此变成深色），所以每个 `var()` 都必须带合理兜底。
  */
-function Bar({ scale }: { scale: number }): JSX.Element {
+function Bar({ scale }: { scale: number }): React.JSX.Element {
   const width = `${Math.max(0, Math.min(1, scale)) * 100}%`
   return (
     <span
@@ -359,7 +359,7 @@ function workGapText(t: Translate, next: NonNullable<WorkProgress['next']>): str
  * tab 的显隐（只在研究工作区出现）不在这里 —— 由 `./convfusion-tab.js` 的闸门决定
  * 注册与否；tab 文案里的百分比同样由闸门从宿主答案里取（面板没挂载时也要有数）。
  */
-export function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element {
+export function ResearchProgressPanel({ sessionId, t }: PanelProps): React.JSX.Element {
   const [probe, setProbe] = useState<ProgressProbe>({ kind: 'loading' })
   const [busy, setBusy] = useState(false)
   /** 当前选中的研究工作 id（空串 = 总览；宿主刷新后该工作消失则自动回到总览）。 */
@@ -498,7 +498,7 @@ export function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element
       : '2px solid transparent',
   })
   /** 工作面板里的一行资产（标签 + 数值 + 可选括注）。 */
-  const workRow = (label: string, value: string, note?: string): JSX.Element => (
+  const workRow = (label: string, value: string, note?: string): React.JSX.Element => (
     <div key={label} style={{ display: 'flex', gap: '8px' }}>
       <span style={{ minWidth: '92px', whiteSpace: 'nowrap', ...mono }}>{label}</span>
       <span style={mono}>{value}</span>
@@ -517,7 +517,7 @@ export function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element
     extra: number,
     extraLabel: string,
     alwaysTitle = false,
-  ): JSX.Element => (
+  ): React.JSX.Element => (
     <span key={key} title={extra > 0 || alwaysTitle ? extraLabel : undefined}>
       {extra > 0 ? `${value} (${extra})` : String(value)}
     </span>
@@ -528,7 +528,7 @@ export function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element
    * `totals` 存在时是**合计行**（工作名为"合计（N 个工作）"，成熟度留空 ——
    * 各工作成熟度的平均不是任何东西的测量值，不编一个出来）。
    */
-  const aggRow = (row: WorkAggregateRow | null, totals?: WorkCounts): JSX.Element => {
+  const aggRow = (row: WorkAggregateRow | null, totals?: WorkCounts): React.JSX.Element => {
     const c = totals ?? row?.counts
     if (!c) return <React.Fragment key="empty" />
     return (
@@ -869,7 +869,7 @@ export function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element
  * 外层的 `.centerCol` 还是 `overflow: hidden` —— 所以滚动必须自己给，否则长内容被裁掉。
  * 列宽用固定的居中列（会话正文那条可拖拽宽度是**对话**的排版，不适合卡片列表）。
  */
-export function ResearchProgressView({ sessionId, t }: PanelProps): JSX.Element {
+export function ResearchProgressView({ sessionId, t }: PanelProps): React.JSX.Element {
   return (
     <div
       data-convfusion-progress-page="1"

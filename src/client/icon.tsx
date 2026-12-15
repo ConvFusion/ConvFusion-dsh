@@ -9,10 +9,11 @@
  * 是一个自包含单文件，不能发外部资源请求。
  */
 
+import type * as React from 'react'
 import logoUrl from '../../assets/favicon.svg'
 
 /** ConvFusion 品牌标记。 */
-export function ConvFusionMark({ size = 38 }: { size?: number }): JSX.Element {
+export function ConvFusionMark({ size = 38 }: { size?: number }): React.JSX.Element {
   return (
     <img
       src={logoUrl}

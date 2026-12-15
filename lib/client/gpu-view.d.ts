@@ -12,6 +12,7 @@
  * 面板本体在 `./gpu-panel.js`（设置页 Tab 与右上角浮层也用同一份）；
  * 这里只负责"取宿主数据通道"这一个依赖：`fetchSettingsSend`。
  */
+import React from 'react';
 import type { Translate } from './i18n/index.js';
 interface ViewProps {
     /** DSH Slot 标准注入。 */
@@ -28,5 +29,5 @@ interface ViewProps {
     }) => boolean) => boolean) | undefined;
 }
 /** 会话 Tab「GPU 主机」的正文。 */
-export declare function GpuHostsView({ t, inputActions, useInput }: ViewProps): JSX.Element;
+export declare function GpuHostsView({ t, inputActions, useInput }: ViewProps): React.JSX.Element;
 export {};

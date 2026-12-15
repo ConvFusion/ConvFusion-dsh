@@ -23,6 +23,7 @@
  * 与「科V社区」同一个原因：DSH 没有公开"打开设置面板并导航到某个 section"的客户端服务，
  * 外部插件只能自己承载内容。浮层用 `position: fixed`（header 祖先常有 `overflow: hidden`）。
  */
+import React from 'react';
 import type { Translate } from './i18n/index.js';
 /**
  * 顶部 GPU 入口在 `conversation.session.header.utilities` 里的排序键。
@@ -37,5 +38,5 @@ interface ButtonProps {
     t: Translate;
 }
 /** 会话头部的「GPU 主机」按钮。 */
-export declare function ConvFusionGpuButton({ t }: ButtonProps): JSX.Element;
+export declare function ConvFusionGpuButton({ t }: ButtonProps): React.JSX.Element;
 export {};

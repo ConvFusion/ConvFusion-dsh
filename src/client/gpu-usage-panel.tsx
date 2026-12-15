@@ -31,7 +31,7 @@ export interface GpuUsagePanelProps {
   t: Translate
 }
 
-export function GpuUsagePanel({ hostId, hostName, send, t }: GpuUsagePanelProps): JSX.Element {
+export function GpuUsagePanel({ hostId, hostName, send, t }: GpuUsagePanelProps): React.JSX.Element {
   const [state, setState] = React.useState<UsageState>(null)
   const pending = React.useRef<AbortController | null>(null)
   const resultId = React.useId()
@@ -116,7 +116,7 @@ export function GpuUsagePanel({ hostId, hostName, send, t }: GpuUsagePanelProps)
   )
 }
 
-function Metric({ label, value }: { label: string; value: string }): JSX.Element {
+function Metric({ label, value }: { label: string; value: string }): React.JSX.Element {
   return (
     <div style={S.metric}>
       <dt style={S.metricLabel}>{label}</dt>

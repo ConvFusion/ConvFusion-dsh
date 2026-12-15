@@ -74,7 +74,7 @@ interface ButtonProps {
  * 与进展 tab 不同，它**不按工作区判定**：账号与研究网络在任何会话里都可能要用到，
  * 而它同时承担品牌露出的作用。
  */
-export function ConvFusionComButton({ t }: ButtonProps): JSX.Element {
+export function ConvFusionComButton({ t }: ButtonProps): React.JSX.Element {
   const [open, setOpen] = useState(false)
   const [hover, setHover] = useState(false)
   const [pos, setPos] = useState<{ top: number; right: number } | null>(null)

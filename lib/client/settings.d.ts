@@ -39,6 +39,7 @@
  * 路由带 Harness 的信任/鉴权栅栏，等价于 RPC 渠道的安全级别。
  */
 import { copyText } from './clipboard.js';
+import React from 'react';
 import { type Translate } from './i18n/index.js';
 import { type PriceGuideLike, type PriceOption } from './price-guide.js';
 import { type UploadTreeNode } from './upload-tree.js';
@@ -337,7 +338,7 @@ export declare const fetchSettingsSend: SettingsSend;
 export declare function loadSettingsState(send?: SettingsSend, options?: {
     timeoutMs?: number;
 }, t?: Translate): Promise<SettingsLoad>;
-export declare function ConvFusionProjectSettings({ scope, t, send, }: ConvFusionSettingsProps): JSX.Element;
+export declare function ConvFusionProjectSettings({ scope, t, send, }: ConvFusionSettingsProps): React.JSX.Element;
 /**
  * 「指导中」那一行的**进展文案**。
  *
@@ -721,7 +722,7 @@ export declare function CategoryFileTreeView({ t, nodes, prefix, open, categoryI
     maxFileBytes: number;
     onToggleFiles: (relPaths: string[], next: boolean) => void;
     onToggleOpen: (path: string) => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 导师「出题」时的**挂牌价**这一行（发布 / 更新对话框里）。
  *
@@ -756,7 +757,7 @@ export declare function PriceGuideRow({ t, direction, guide, options, mode, toke
     onSelectPreset: (tokens: number) => void;
     onSelectCustom: () => void;
     onText: (next: string) => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 【价格体系】Tab（账号卡片，只读价目）。
  *
@@ -779,7 +780,7 @@ export declare function PricingPanel({ t, data, phase, staleHost, onRefresh, }: 
     /** 旧宿主没有 `account/pricing` → 说"需重启"，不画成空表。 */
     staleHost: boolean;
     onRefresh: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 【数据与服务】Tab（账号卡片的第四个小 Tab）。
  *
@@ -810,7 +811,7 @@ export declare function DataServicesPanel({ t, decisionEnabled, decisionBusy, on
     onWorkspacePolicy: (policy: 'inherit_account' | 'disabled') => void;
     onFlush: () => void;
     onRefresh: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 export declare function PublishDialog({ t, data, selection, remember, expanded, busy, progress, 
 /** 对话框内的失败提示（`null` = 没有）：展开重取计划失败时不能只写到列表页去。 */
 notice, onToggleFiles, onToggleExpand, expandingCategory, onExpandTruncated, onRemember, priceMode, priceTokens, priceText, firstPublish, onSelectPricePreset, onSelectPriceCustom, onPriceText, onCancel, onCancelUpload, onConfirm, }: {
@@ -850,7 +851,7 @@ notice, onToggleFiles, onToggleExpand, expandingCategory, onExpandTruncated, onR
     onPriceText: (next: string) => void;
     onCancel: () => void;
     onConfirm: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 展开配额截断后**新出现**、且值得勾上的文件（相对展开前的清单）。
  *
@@ -901,7 +902,7 @@ export declare function AcceptConfirmDialog({ t, proposal, party, partyIsMentor,
     grant: number | null;
     onCancel: () => void;
     onConfirm: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /** 待完成购买在浏览器里的键：**按服务器 + 账号**分开，切号不会拿错订单。 */
 export declare function storagePurchaseKey(serverUrl: string, accountId: string): string;
 /**
@@ -959,7 +960,7 @@ export declare function StoragePurchaseDialog({ t, account, serverUrl, storage, 
     }) => void;
     onRefresh: () => void;
     onClose: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * **退出登录的确认框**（v0.7.3）。
  *
@@ -979,7 +980,7 @@ export declare function SignOutConfirmDialog({ t, email, serverUrl, busy, onCanc
     busy: boolean;
     onCancel: () => void;
     onConfirm: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * **Token 余额弹窗**（点账号行的余额徽章打开，2026-09 用户要求）。
  *
@@ -1022,7 +1023,7 @@ export declare function TokenDialog({ t, tokens, requests, loading, amount, reas
     onApply: () => void;
     onRefresh: () => void;
     onClose: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 【下载】：下载到**用户选的 DSH 工作区**（2026-09 用户要求）。
  *
@@ -1088,7 +1089,7 @@ received, notice, targets, currentWorkspaceId, done, onSelect, onDownload, onClo
     onCopy: () => void;
     /** 用**实际落盘的文件名**替换提示词（只在这两者不一致时出现）。 */
     onRefill: () => void;
-}): JSX.Element;
+}): React.JSX.Element;
 /**
  * 【设置】-【ConvFusion】-【ConvFusion.com】这一页的**全部内容**。
  *
@@ -1127,5 +1128,5 @@ export declare function CommunityTab({ send, initial, t, session, }: {
      * 自己的工作区收窄，所以只有"目标工作区 == 当前会话的工作区"时填进去才有意义。
      */
     session?: SessionBridge | undefined;
-}): JSX.Element;
+}): React.JSX.Element;
 export default ConvFusionProjectSettings;

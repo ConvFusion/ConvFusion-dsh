@@ -36,7 +36,7 @@ const pickDraftEmpty = (state: { draft?: string }): boolean => (state?.draft ?? 
 const noInputHook = (_selector: (state: { draft?: string }) => boolean): boolean => true
 
 /** 会话 Tab「GPU 主机」的正文。 */
-export function GpuHostsView({ t, inputActions, useInput }: ViewProps): JSX.Element {
+export function GpuHostsView({ t, inputActions, useInput }: ViewProps): React.JSX.Element {
   // 恒调用一个 hook（真 hook 或替身）—— 不按 props 的有无分支调用。
   const readDraftEmpty = useInput ?? noInputHook
   const draftEmpty = readDraftEmpty(pickDraftEmpty)

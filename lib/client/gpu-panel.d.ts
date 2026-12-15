@@ -28,6 +28,7 @@
  * 2026-12 对齐 Codex 的两笔改动：SSH 直连只用 **Tailscale IP**（不依赖 MagicDNS）；
  * 新增资源探测（`GpuUsagePanel`）。复制反馈沿用本插件自己的就地提示（codex 用的是 popover）。
  */
+import React from 'react';
 import type { GpuWorkspaceSummary } from './gpu-host-types.js';
 import type { Translate } from './i18n/index.js';
 import type { SettingsSend } from './settings.js';
@@ -52,4 +53,4 @@ export interface GpuHostsPanelProps {
     /** 复制实现（测试注入；缺省 = `./clipboard.js`）。 */
     copyToClipboard?: ((text: string) => Promise<boolean>) | undefined;
 }
-export declare function GpuHostsPanel({ send, t, onUsePrompt, draftEmpty, hideTitle, copyToClipboard, }: GpuHostsPanelProps): JSX.Element;
+export declare function GpuHostsPanel({ send, t, onUsePrompt, draftEmpty, hideTitle, copyToClipboard, }: GpuHostsPanelProps): React.JSX.Element;

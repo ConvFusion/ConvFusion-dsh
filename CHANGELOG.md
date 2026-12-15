@@ -2,6 +2,14 @@
 
 ## v0.8.2
 
+### 兼容：适配 DSH v0.3.0-rc.2（React 19 / Cordis 4.2）
+
+- **`engines.dsh` 放宽到 `<0.4.0`**：0.3.0-rc.1/rc.2 原本能过，但正式 0.3.0 不满足 `<0.3.0` 会被 DSH 兼容性预检跳过；
+- **devDeps 升到 DSH 0.3.0-rc.2**（Cordis `~4.2.0`、Schemastery `~3.20.0`、React `^19.3.1`、`@types/react ~19.3`），peer 的 `react` 改为 `^18.0.0 || ^19.0.0`；
+- **React 19 类型迁移**：11 个客户端文件共 62 处 `JSX.Element` → `React.JSX.Element`，`community-view.tsx` / `icon.tsx` 补类型导入；
+- **Cordis 4.2 事件类型**：`mountTrajectoryHooks` 的 `ctx` 参数改为 `Pick<Context, 'on'>`；
+- 重建 `lib/`；验证：`npm run typecheck` / `npm run build` 通过，真实 DSH **0.3.0-rc.2** 启动加载正常（插件进 boot graph、`/dsh-convfusion/state` 路由正常、client bundle 下发正常），离线 `verify-plugin-load` 70/70、`verify-settings-page` 1320/1320、`verify-stage2-skill-library` 241/241、`verify-trajectory` 28/28、`verify-research-command` 19/19。
+
 ### 新增：【数据与服务】Tab + 科研轨迹采集（协议 37）
 
 账号卡片新增第 4 个内部 Tab【数据与服务】（排在价格体系之后）：

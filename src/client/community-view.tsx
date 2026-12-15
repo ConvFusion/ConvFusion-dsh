@@ -37,6 +37,7 @@
  * 下载发生在设置页时只给「复制提示词」。不需要任何显式配置。
  */
 
+import type * as React from 'react'
 import { CommunityTab, fetchSettingsSend, type SessionBridge } from './settings.js'
 import type { Translate } from './i18n/index.js'
 
@@ -67,7 +68,7 @@ const pickDraftEmpty = (state: { draft?: string }): boolean => (state?.draft ?? 
 const noInputHook = (_selector: (state: { draft?: string }) => boolean): boolean => true
 
 /** 会话 Tab「科V社区」的正文。 */
-export function CommunityView({ t, sessionId, inputActions, useInput }: ViewProps): JSX.Element {
+export function CommunityView({ t, sessionId, inputActions, useInput }: ViewProps): React.JSX.Element {
   /*
    * 恒调用一个 hook（真 hook 或替身）—— 不按 props 的有无分支调用，
    * 免得踩"hook 调用数量随渲染变化"的坑。

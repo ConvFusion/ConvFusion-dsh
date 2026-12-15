@@ -11,6 +11,7 @@
  * 3. **不阻塞**：探测期间按钮变成「正在探测…」并可重复点（进行中的请求不会叠加）；
  *    组件卸载时中断请求，避免更新已卸载的组件。
  */
+import React from 'react';
 import type { Translate } from './i18n/index.js';
 import type { SettingsSend } from './settings.js';
 export interface GpuUsagePanelProps {
@@ -19,4 +20,4 @@ export interface GpuUsagePanelProps {
     send: SettingsSend;
     t: Translate;
 }
-export declare function GpuUsagePanel({ hostId, hostName, send, t }: GpuUsagePanelProps): JSX.Element;
+export declare function GpuUsagePanel({ hostId, hostName, send, t }: GpuUsagePanelProps): React.JSX.Element;

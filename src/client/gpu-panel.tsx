@@ -93,7 +93,7 @@ export function GpuHostsPanel({
   draftEmpty = true,
   hideTitle = false,
   copyToClipboard = copyText,
-}: GpuHostsPanelProps): JSX.Element {
+}: GpuHostsPanelProps): React.JSX.Element {
   const [state, setState] = React.useState<HostsState>({ status: 'loading' })
   const [revision, setRevision] = React.useState(0)
   const [actionHost, setActionHost] = React.useState<string | null>(null)

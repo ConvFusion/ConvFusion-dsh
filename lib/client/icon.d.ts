@@ -8,7 +8,8 @@
  * 副本在构建期由 esbuild 以 `dataurl` 内联进 `lib/client.js` —— 客户端 bundle 只能
  * 是一个自包含单文件，不能发外部资源请求。
  */
+import type * as React from 'react';
 /** ConvFusion 品牌标记。 */
 export declare function ConvFusionMark({ size }: {
     size?: number;
-}): JSX.Element;
+}): React.JSX.Element;

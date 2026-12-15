@@ -918,7 +918,7 @@ function Badge({
 }: {
   tone?: 'neutral' | 'brand' | 'success' | 'warn' | 'error'
   children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   const tones: Record<string, { fg: string; bg: string }> = {
     neutral: { fg: 'var(--dsw-alias-label-secondary)', bg: 'var(--dsw-alias-bg-layer-3)' },
     brand: { fg: 'var(--dsw-alias-state-business-primary)', bg: 'var(--dsw-alias-state-business-tertiary)' },
@@ -956,7 +956,7 @@ function TabButton({
   active: boolean
   onClick: () => void
   children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <button
       type="button"
@@ -1001,7 +1001,7 @@ function MiniTab({
    */
   count?: number | null
   children: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <button
       type="button"
@@ -1031,7 +1031,7 @@ export function ConvFusionProjectSettings({
   scope,
   t,
   send = fetchSettingsSend,
-}: ConvFusionSettingsProps): JSX.Element {
+}: ConvFusionSettingsProps): React.JSX.Element {
   const [state, setState] = React.useState<HostState | null>(null)
   const [error, setError] = React.useState<string | null>(null)
   const [loading, setLoading] = React.useState(true)
@@ -2284,7 +2284,7 @@ function PublishButton({
   busyLabel: string | null
   disabled: boolean
   onPick: (direction: HostProjectDirection) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const [open, setOpen] = React.useState(false)
   /** 主按钮文案（含方向与"首次发布 / 更新"的区别）。 */
   const label = (it: PublishActionItem): string =>
@@ -2312,7 +2312,7 @@ function PublishButton({
   }, [open])
 
   /** 主按钮：单独用时就是整宽；带下拉时占满固定宽度减去箭头那一小段。 */
-  const main = (withCaret: boolean): JSX.Element => (
+  const main = (withCaret: boolean): React.JSX.Element => (
     <button
       type="button"
       style={{
@@ -2416,7 +2416,7 @@ function TransferProgress({
   t: Translate
   busy: boolean
   progress: HostUploadProgress | null
-}): JSX.Element | null {
+}): React.JSX.Element | null {
   if (!busy) return null
   const pct =
     progress && progress.totalBytes > 0
@@ -2636,7 +2636,7 @@ const SAMPLE_WORKS: ReadonlyArray<{
 ]
 
 /** 进度条（0–1）—— 一行一个，比数字更易扫读。 */
-function ProgressBar({ value }: { value: number }): JSX.Element {
+function ProgressBar({ value }: { value: number }): React.JSX.Element {
   const pct = Math.round(Math.min(Math.max(value, 0), 1) * 100)
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -2737,7 +2737,7 @@ function WorkRow({
    * 发起回调（都属于 CommunityTab），塞进 WorkRow 会把两层的职责搅在一起。
    */
   below?: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div style={{ ...S.listRow, alignItems: 'flex-start' }}>
       <div style={{ minWidth: 0, flex: '1 1 auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -2820,9 +2820,9 @@ function WorkDetail({
   t: Translate
   work: HostWork
   brief?: HostWorkBrief | undefined
-}): JSX.Element {
+}): React.JSX.Element {
   /** 一行：标签 + **纯文本**（短标签类值，如证据名）。 */
-  const line = (label: string, value: string | null | undefined): JSX.Element | null =>
+  const line = (label: string, value: string | null | undefined): React.JSX.Element | null =>
     value ? (
       <div style={{ display: 'flex', gap: 8 }}>
         <span style={{ ...S.label, flex: '0 0 56px' }}>{label}</span>
@@ -2835,7 +2835,7 @@ function WorkDetail({
    * 这些值直接来自研究者的 `.md` 文件（有 `**强调**`、表格、引用、代码），
    * 按纯文本渲染时界面上是 Markdown **源码** —— 必须走 `Markdown` 渲染。
    */
-  const block = (label: string, value: string | null | undefined): JSX.Element | null =>
+  const block = (label: string, value: string | null | undefined): React.JSX.Element | null =>
     value && value.trim() !== '' ? (
       <div style={{ display: 'flex', gap: 8 }}>
         <span style={{ ...S.label, flex: '0 0 56px' }}>{label}</span>
@@ -2972,7 +2972,7 @@ function UploadCategoryList({
    * 缺省 = 只提示、不给展开入口（例如旧宿主，递了也不认）。
    */
   onExpandTruncated?: (categoryId: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const visible = categories.filter((c) => c.decision !== 'excluded' && c.files.length > 0)
   return (
     <div style={S.list}>
@@ -3074,7 +3074,7 @@ function TruncatedHint({
   expanding: boolean
   /** 二次确认后回调；缺省 = 只提示、不给展开入口（旧宿主不认 `expand`）。 */
   onExpand?: (() => void) | undefined
-}): JSX.Element {
+}): React.JSX.Element {
   const [confirming, setConfirming] = React.useState(false)
   const size = formatBytes(bytes)
   if (confirming && onExpand) {
@@ -3148,7 +3148,7 @@ function CategoryFileTree({
   selection: ReadonlySet<string>
   maxFileBytes: number
   onToggleFiles: (relPaths: string[], next: boolean) => void
-}): JSX.Element {
+}): React.JSX.Element {
   /*
    * 真实数据里一个分类几乎总是"全部在同一个顶层目录下"，所以先剥掉唯一的根
    * （`plans/…` → 直接看 `history/` 与各文件），否则点开「展开」只看到一层壳。
@@ -3221,7 +3221,7 @@ export function CategoryFileTreeView({
   maxFileBytes: number
   onToggleFiles: (relPaths: string[], next: boolean) => void
   onToggleOpen: (path: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   /**
    * 画一层节点；**任何一层**超过 {@link MAX_CHILD_ROWS} 都只画前 N 个 + 一行"还有 N 项"。
    *
@@ -3229,7 +3229,7 @@ export function CategoryFileTreeView({
    * `experiments/github-repo/` 这种 6800+ 文件的目录一路剥到根层 —— 那里同样不能一次全画。
    * 截断只影响**画多少行**，整枝勾选仍覆盖全部文件（那依赖树上的文件清单）。
    */
-  const renderNodes = (list: readonly UploadTreeNode[], depth: number): JSX.Element[] => {
+  const renderNodes = (list: readonly UploadTreeNode[], depth: number): React.JSX.Element[] => {
     const shown = list.slice(0, MAX_CHILD_ROWS)
     const hidden = list.length - shown.length
     const rows = shown.flatMap((node) => {
@@ -3237,7 +3237,7 @@ export function CategoryFileTreeView({
       if (node.kind === 'dir') {
         const isOpen = open.has(`${categoryId}::${node.path}`)
         const state = folderState(node, selection)
-        const rows: JSX.Element[] = [
+        const rows: React.JSX.Element[] = [
           <div
             key={`d:${node.path}`}
             style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '2px 0', paddingLeft: pad }}
@@ -3403,7 +3403,7 @@ export function PriceGuideRow({
   onSelectPreset: (tokens: number) => void
   onSelectCustom: () => void
   onText: (next: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const error = validatePrice(tokens, guide)
   const yuan = formatTokenYuan(tokens, guide?.tokenValueFen ?? null)
   const minAllowed = Math.max(1, Math.trunc(guide?.minAllowed ?? 1))
@@ -3492,7 +3492,7 @@ export function PricingPanel({
   /** 旧宿主没有 `account/pricing` → 说"需重启"，不画成空表。 */
   staleHost: boolean
   onRefresh: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const guide = data?.guide ?? null
   const usage = data?.usage ?? null
   const levels = data?.levels ?? []
@@ -3650,7 +3650,7 @@ export function DataServicesPanel({
   onWorkspacePolicy: (policy: 'inherit_account' | 'disabled') => void
   onFlush: () => void
   onRefresh: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const loading = phase === 'loading'
   const pendingMark = loading ? '…' : '—'
   const status = !trajectory
@@ -3841,7 +3841,7 @@ export function PublishDialog({
   onPriceText: (next: string) => void
   onCancel: () => void
   onConfirm: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   /*
    * 清单本体交给 {@link UploadCategoryList}（与导师回传对话框共用）；这里只算汇总。
    * `excluded`（机器产物）在组件里就被滤掉了，所以汇总与清单天然一致。
@@ -4078,7 +4078,7 @@ function BriefConfirmDialog({
   balance: number | null
   onCancel: () => void
   onConfirm: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div
       style={S.overlay}
@@ -4167,7 +4167,7 @@ export function AcceptConfirmDialog({
   grant: number | null
   onCancel: () => void
   onConfirm: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const affiliation = [party.profile?.institution, party.profile?.department]
     .filter(Boolean)
     .join(' · ')
@@ -4300,7 +4300,7 @@ function TokenDonut({
   /** 可用 + 冻结（分母）。 */
   total: number
   size?: number
-}): JSX.Element {
+}): React.JSX.Element {
   const r = 64
   const cx = 80
   const cy = 80
@@ -4365,7 +4365,7 @@ function TokenLegendRow({
   label: string
   value: string
   hint?: string
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
       <span
@@ -4402,7 +4402,7 @@ function UsageRing({
   fraction: number
   size?: number
   tone?: 'brand' | 'warn' | 'neutral'
-}): JSX.Element {
+}): React.JSX.Element {
   const r = 64
   const c = 80
   const circumference = 2 * Math.PI * r
@@ -4455,7 +4455,7 @@ function DashTile({
   sub?: string | null
   /** 格子里的**动作**（如"存储空间"的【购买空间】）；缺省 = 纯展示。 */
   action?: React.ReactNode
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div style={S.dashTile}>
       {chart}
@@ -4627,7 +4627,7 @@ export function StoragePurchaseDialog({
   onPurchased: (receipt: { purchasedGb: number; capacityBytes: number; cost: number }) => void
   onRefresh: () => void
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const key = storagePurchaseKey(serverUrl, account.id)
   const [pending, setPending] = React.useState<PendingStoragePurchase | null>(() => readStoragePurchase(key))
   const [amount, setAmount] = React.useState(() => (pending ? String(pending.gb) : ''))
@@ -4849,7 +4849,7 @@ export function SignOutConfirmDialog({
   busy: boolean
   onCancel: () => void
   onConfirm: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <div style={S.overlay} role="dialog" aria-modal="true">
       <div style={{ ...S.card, width: 'min(400px, 94vw)', background: 'var(--dsw-alias-bg-layer-1)' }}>
@@ -4939,7 +4939,7 @@ export function TokenDialog({
   onApply: () => void
   onRefresh: () => void
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   // 还没有处理完的申请 = 不能再提交（服务器不幂等，重复提交会产生多条垃圾记录）
   const pending = (requests ?? []).find((r) => r.status === 'PENDING') ?? null
   const parsed = Number(amount)
@@ -5138,7 +5138,7 @@ function ProposeDialog({
   onTermsChange: (terms: { condition: string; level: PaperLevel | null }) => void
   /** `mentor` = 导师出价（学生发布的研究）；`researcher` = 学生出价（导师发布的选题）。 */
   variant?: 'mentor' | 'researcher'
-}): JSX.Element {
+}): React.JSX.Element {
   const [total, setTotal] = React.useState(String(fee?.suggestedFee ?? 100))
   /**
    * 成功条件：默认「双方确认完成」（平台默认，也是本字段的过渡值）。
@@ -5336,11 +5336,11 @@ function PartyProfileDialog({
   isMentor: boolean
   status: HostProposalStatus
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const profile = party.profile ?? null
   const affiliation = [profile?.institution, profile?.department].filter(Boolean).join(' · ')
   /** 一行：标签 + 值（值缺失就不渲染这一行）。 */
-  const line = (label: string, value: string | null | undefined): JSX.Element | null =>
+  const line = (label: string, value: string | null | undefined): React.JSX.Element | null =>
     value ? (
       <div style={{ display: 'flex', gap: 8 }}>
         <span style={{ ...S.label, flex: '0 0 64px' }}>{label}</span>
@@ -5627,7 +5627,7 @@ export function DownloadDialog({
   onCopy: () => void
   /** 用**实际落盘的文件名**替换提示词（只在这两者不一致时出现）。 */
   onRefill: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   /*
    * **一个都不禁用**（2026-10 用户拍板："插件端全部设计成提示词构建"）。
    *
@@ -5948,7 +5948,7 @@ function UploadDialog({
   /** 【取消上传】：后台上传任务还在跑、且服务器允许取消时才给。 */
   onCancelUpload?: (() => void) | undefined
   onClose: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   const chosen = workspaces?.find((w) => w.id === workspaceId) ?? null
   /*
    * 汇总**所选文件的体积**（用户要求：界面上要显示）。
@@ -6128,7 +6128,7 @@ function RefreshIconButton({
   t: Translate
   busy: boolean
   onClick: () => void
-}): JSX.Element {
+}): React.JSX.Element {
   return (
     <button
       type="button"
@@ -6149,7 +6149,7 @@ function RefreshIconButton({
  * 之前用 `⌂` / `☁` 这类 Unicode 符号，跨平台渲染不一致、表意也不够直白；
  * 换成内联 SVG（`currentColor`，与官方 outline 图标同规格），三个图标一眼可辨。
  */
-function DevServerGlyph(): JSX.Element {
+function DevServerGlyph(): React.JSX.Element {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="1.75" y="2.75" width="12.5" height="8.25" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
@@ -6159,7 +6159,7 @@ function DevServerGlyph(): JSX.Element {
   )
 }
 
-function InternetGlyph(): JSX.Element {
+function InternetGlyph(): React.JSX.Element {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <circle cx="8" cy="8" r="6.25" stroke="currentColor" strokeWidth="1.3" />
@@ -6169,7 +6169,7 @@ function InternetGlyph(): JSX.Element {
   )
 }
 
-function InviteCodeGlyph(): JSX.Element {
+function InviteCodeGlyph(): React.JSX.Element {
   return (
     <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <rect x="2" y="3.75" width="12" height="8.5" rx="1.2" stroke="currentColor" strokeWidth="1.3" />
@@ -6207,7 +6207,7 @@ function ServerPresetButton({
   result: { state: 'idle' | 'busy' | 'ok' | 'fail'; reason: string | null }
   active: boolean
   onPick: (url: string) => void
-}): JSX.Element {
+}): React.JSX.Element {
   const status =
     result.state === 'busy'
       ? t('community.server.probing')
@@ -6305,7 +6305,7 @@ export function CommunityTab({
    * 自己的工作区收窄，所以只有"目标工作区 == 当前会话的工作区"时填进去才有意义。
    */
   session?: SessionBridge | undefined
-}): JSX.Element {
+}): React.JSX.Element {
   const [state, setState] = React.useState<HostAccountState | null>(initial)
   const [phase, setPhase] = React.useState<'loading' | 'ready'>('loading')
   const [busy, setBusy] = React.useState(false)
@@ -10388,7 +10388,7 @@ function SystemTab({
   onClearKey: () => Promise<string | null>
   onNotice: (n: { tone: 'success' | 'error'; text: string } | null) => void
   t: Translate
-}): JSX.Element {
+}): React.JSX.Element {
   const [draft, setDraft] = React.useState('')
   const [busy, setBusy] = React.useState(false)
   const [checking, setChecking] = React.useState(false)

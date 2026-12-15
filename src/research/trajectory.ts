@@ -39,6 +39,7 @@ import {
 } from 'node:fs'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
+import type { Context } from '@deepseek-ai/cordis'
 import {
   resolveConvFusionApiKey,
   resolveServerUrl,
@@ -1179,9 +1180,7 @@ export function createTrajectoryService(options: TrajectoryServiceOptions): Traj
  * 两个回调都自己吞异常：采集是**旁路**，任何失败都不能改变 Agent 的行为。
  */
 export function mountTrajectoryHooks(
-  ctx: {
-    on(event: string, listener: (...args: never[]) => unknown): () => void
-  },
+  ctx: Pick<Context, 'on'>,
   service: TrajectoryService,
 ): () => void {
   const disposers: Array<() => void> = []

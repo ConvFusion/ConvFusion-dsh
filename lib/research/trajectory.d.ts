@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis';
 import { type Config } from '../config.js';
 import { type FetchLike, type TrajectoryCapability } from '../server-client.js';
 export type CaptureMode = 'dsh_runtime_full';
@@ -138,8 +139,6 @@ export declare function createTrajectoryService(options: TrajectoryServiceOption
  *
  * 两个回调都自己吞异常：采集是**旁路**，任何失败都不能改变 Agent 的行为。
  */
-export declare function mountTrajectoryHooks(ctx: {
-    on(event: string, listener: (...args: never[]) => unknown): () => void;
-}, service: TrajectoryService): () => void;
+export declare function mountTrajectoryHooks(ctx: Pick<Context, 'on'>, service: TrajectoryService): () => void;
 export {};
 //# sourceMappingURL=trajectory.d.ts.map

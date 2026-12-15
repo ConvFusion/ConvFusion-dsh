@@ -47,6 +47,7 @@
  * 这个顶部按钮是**品牌入口**：任何会话、任何工作区都能看见它，点开就能登录 / 看研究网络。
  * 两者渲染的是同一个 `CommunityTab` —— 不存在两份实现。
  */
+import React from 'react';
 import type { Translate } from './i18n/index.js';
 /**
  * 顶部入口在 `conversation.session.header.utilities` 里的排序键。
@@ -67,5 +68,5 @@ interface ButtonProps {
  * 与进展 tab 不同，它**不按工作区判定**：账号与研究网络在任何会话里都可能要用到，
  * 而它同时承担品牌露出的作用。
  */
-export declare function ConvFusionComButton({ t }: ButtonProps): JSX.Element;
+export declare function ConvFusionComButton({ t }: ButtonProps): React.JSX.Element;
 export {};

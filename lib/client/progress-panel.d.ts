@@ -24,6 +24,7 @@
  * 3. **会话作用域**：`sessionId` 来自 DSH 的 session 作用域 standard props，每个会话只问
  *    自己的宿主答案 —— 这正是那次链式槽位故障的反面。
  */
+import React from 'react';
 import { type Translate } from './i18n/index.js';
 /** 成熟度维度（等级 + 等级折算的位置）。 */
 interface ProgressDimension {
@@ -248,7 +249,7 @@ interface PanelProps {
  * tab 的显隐（只在研究工作区出现）不在这里 —— 由 `./convfusion-tab.js` 的闸门决定
  * 注册与否；tab 文案里的百分比同样由闸门从宿主答案里取（面板没挂载时也要有数）。
  */
-export declare function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX.Element;
+export declare function ResearchProgressPanel({ sessionId, t }: PanelProps): React.JSX.Element;
 /**
  * 会话 Tab「研究进展」的正文（`conversation.view` 的占用者）。
  *
@@ -256,5 +257,5 @@ export declare function ResearchProgressPanel({ sessionId, t }: PanelProps): JSX
  * 外层的 `.centerCol` 还是 `overflow: hidden` —— 所以滚动必须自己给，否则长内容被裁掉。
  * 列宽用固定的居中列（会话正文那条可拖拽宽度是**对话**的排版，不适合卡片列表）。
  */
-export declare function ResearchProgressView({ sessionId, t }: PanelProps): JSX.Element;
+export declare function ResearchProgressView({ sessionId, t }: PanelProps): React.JSX.Element;
 export {};

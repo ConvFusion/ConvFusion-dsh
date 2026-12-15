@@ -36,6 +36,7 @@
  * ⚠️ **设置页里没有这两个 props** —— 那正是"能不能填输入框"的天然开关：
  * 下载发生在设置页时只给「复制提示词」。不需要任何显式配置。
  */
+import type * as React from 'react';
 import type { Translate } from './i18n/index.js';
 interface ViewProps {
     /** DSH Slot 标准注入。 */
@@ -61,5 +62,5 @@ interface ViewProps {
     }) => boolean) => boolean) | undefined;
 }
 /** 会话 Tab「科V社区」的正文。 */
-export declare function CommunityView({ t, sessionId, inputActions, useInput }: ViewProps): JSX.Element;
+export declare function CommunityView({ t, sessionId, inputActions, useInput }: ViewProps): React.JSX.Element;
 export {};
