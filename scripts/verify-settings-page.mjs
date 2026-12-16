@@ -1281,10 +1281,13 @@ console.log('\n[1k] 换服务器 →【研究工作】重读')
    * `account?.id` —— 用 `account` 对象会让每次 `account/state`/`verify` 回来后
    * 列表都重拉（用户看到的"自动刷新"）。
    */
-  assert(/\[activeServer, account\?\.id, loadMine\]/.test(src), '【我的】的依赖里有生效地址（账号用标量）')
+  assert(
+    /\[activeServer, account\?\.id, loadMine, revalidateCommunityList\]/.test(src),
+    '【我的】的依赖里有生效地址（账号用标量）',
+  )
   // ③ 【指导中】：地址变化重读；未登录时**清空**而不是留着上一台的数据
   assert(
-    /\[activeServer, account\?\.id, configured, loadProposals\]/.test(src),
+    /\[activeServer, account\?\.id, configured, loadProposals, revalidateCommunityList\]/.test(src),
     '【指导中】的依赖里有生效地址（账号用标量）',
   )
   assert(
@@ -1293,7 +1296,7 @@ console.log('\n[1k] 换服务器 →【研究工作】重读')
   )
   // ④ 【可指导】：地址变化重读；无账号时清空（不能把上一台的条目当本机的）
   assert(
-    /\[account\?\.id, activeServer, loadWorks\]/.test(src),
+    /\[account\?\.id, activeServer, loadWorks, revalidateCommunityList\]/.test(src),
     '【可指导】的依赖里有生效地址（账号用标量）',
   )
   assert(
@@ -2009,31 +2012,91 @@ console.log('\n[12] 指导关系中：第三个 Tab + 接受冻结押金的二�
   assert(/from '\.\/mentorship-labels\.js'/.test(src), '进展文案走纯函数模块（可被自检直接断言）')
 
   /*
-   * 【科V社区】**不做自动刷新**（2026-10 用户要求）：
-   *   ① 列表数据有**模块级缓存**，挂载时命中缓存就**不联网**；
-   *   ② 加载 effect 的依赖里用 `account?.id`（**标量**），不再用 `account` 对象 ——
-   *      对象每次 `account/state` / `account/verify` 回来都是新的，会让列表反复重拉
-   *      （那就是用户看到的"页面自己刷新"）；
-   *   ③ 刷新靠每个 Tab 上的 ↻ 按钮（`RefreshIconButton`），而不是定时器。
+   * 缓存与 TTL（2026-12 用户口径）：
+   *   ① 命中且未过 TTL（10 分钟）→ 直接显示，不联网；
+   *   ② 命中但过期 → 先用旧数据快显，再**静默**核一次（stale-while-revalidate）；
+   *   ③ 显式 ↻ → 永远强制去服务器（加载函数本身不查缓存）；
+   *   ④ 不做定时器轮询：过期检查只发生在挂载 / 切 Tab / 回到窗口。
+   *
+   * 加载 effect 的依赖里用 `account?.id`（标量）：对象每次 `account/state` /
+   * `account/verify` 回来都是新的，会让列表反复重拉（用户 2026-10 报的"页面自己刷新"）。
    */
   assert(src.includes('const COMMUNITY_LIST_CACHE = new Map'), '列表有模块级缓存')
+  assert(
+    /const COMMUNITY_CACHE_TTL_MS = 10 \* 60 \* 1000/.test(src),
+    '缓存 TTL = 10 分钟（过期才从服务器刷新）',
+  )
+  assert(
+    /interface CommunityCacheEntry \{[\s\S]{0,80}?at: number/.test(src),
+    '缓存条目带时间戳（用来判过期）',
+  )
   assert(
     /communityCacheKey\(activeServer, account\?\.id \?\? null, 'mine'\)/.test(src) &&
       /communityCacheKey\(activeServer, account\.id, 'works'\)/.test(src),
     '三个列表按「服务器 + 账号 + 类别」缓存',
   )
   assert(
-    /const hit = COMMUNITY_LIST_CACHE\.get\(key\)[\s\S]{0,160}?if \(hit !== undefined\)/.test(src),
-    '命中缓存 → 直接显示，不联网',
+    /const hit = readCommunityCache[\s\S]{0,160}?if \(hit\)/.test(src),
+    '命中缓存 → 先直接显示（TTL 内不联网）',
+  )
+  assert(
+    /if \(hit\.stale\) revalidateCommunityList\('mine'\)/.test(src) &&
+      /if \(hit\.stale\) revalidateCommunityList\('proposals'\)/.test(src) &&
+      /if \(hitMentor\.stale\) revalidateCommunityList\('works'\)/.test(src) &&
+      /if \(hitJoin\.stale\) revalidateCommunityList\('joinable'\)/.test(src),
+    '缓存过期（>= 10 分钟）→ 才静默重拉（四个列表都按 TTL 检查）',
+  )
+  assert(
+    /if \(hit\) \{\s*setMine\(hit\.value\)[\s\S]{0,80}?revalidateCommunityList\('mine'\)/.test(src),
+    '过期时先用旧数据快显，再后台核（stale-while-revalidate）',
+  )
+  assert(
+    /loadMine\(\{ silent: true \}\)/.test(src) &&
+      /loadWorks\('SEEK_MENTOR', \{ silent: true \}\)/.test(src) &&
+      /loadProposals\(\{ silent: true \}\)/.test(src),
+    '后台核验是静默的（失败保留已有列表，不把网络抖动说成"没有"）',
+  )
+  assert(
+    /touchCommunityCache\(key\)/.test(src),
+    '发起检查就记一次时间（失败也不在 TTL 内反复重试）',
   )
   assert(!/\}, \[account, activeServer/.test(src), '依赖里不再用 account 对象（否则会自动重拉）')
   assert(
     (src.match(/setInterval\(/g) ?? []).length === 3,
-    '只有上传/下载/发布三处进度轮询，没有页面级自动刷新定时器',
+    '只有上传/下载/发布三处进度轮询，没有页面级定时刷新',
   )
   assert(
     (src.match(/<RefreshIconButton/g) ?? []).length >= 4,
     '每个 Tab 都有刷新按钮（我的 / 可指导 / 可加入 / 指导中）',
+  )
+  /*
+   * 显式 ↻ = 强制去服务器：加载函数一次都不查缓存；Tab 上的 ↻ 直接调它。
+   * 切 Tab / 回到窗口只做**TTL 检查**（过期才拉，没过期不发请求）。
+   */
+  {
+    const start = src.indexOf('const loadProposals = React.useCallback')
+    const end = src.indexOf('}, [post, activeServer, account?.id])', start)
+    const loader = start >= 0 && end > start ? src.slice(start, end) : ''
+    assert(loader.includes("post('mentor/list'"), '【指导中】的加载函数每次都发 mentor/list 请求')
+    assert(!loader.includes('COMMUNITY_LIST_CACHE.get'), '加载函数不查缓存（显式 ↻ 强制把服务器数据拉回来）')
+    assert(
+      /workTab === 'mentorship' && account \? \(\s*<RefreshIconButton[^>]*onClick=\{\(\) => void loadProposals\(\)\}/.test(src),
+      '【指导中】的 ↻ 直接调 loadProposals（绕过 TTL / 缓存）',
+    )
+    assert(
+      /<MiniTab\s+active=\{workTab === 'mentorship'\}[\s\S]{0,220}?onClick=\{\(\) => \{[\s\S]{0,160}?revalidateCommunityList\('proposals'\)/.test(src),
+      '切到【指导中】先看缓存：只有过期才重拉（TTL 内不联网）',
+    )
+    assert(
+      /window\.addEventListener\('focus', check\)/.test(src) &&
+        /document\.addEventListener\('visibilitychange', check\)/.test(src) &&
+        /revalidateCommunityList\(kindOfTab\)/.test(src),
+      '回到窗口时按 TTL 检查当前 Tab（10 分钟内不发请求）',
+    )
+  }
+  assert(
+    /communityCacheKey\(activeServer, account\?\.id \?\? null, 'proposals'\)[\s\S]{0,120}?freshProposals/.test(src),
+    'loadWorks 附带刷出的提案也写回缓存（下次挂载不被旧缓存盖回去）',
   )
   for (const k of [
     'awaitingMentor',

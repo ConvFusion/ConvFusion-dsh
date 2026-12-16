@@ -1,6 +1,6 @@
 {
   "name": "dsh-convfusion",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "engines": {
     "dsh": ">=0.2.0-rc.2 <0.4.0"
   },
