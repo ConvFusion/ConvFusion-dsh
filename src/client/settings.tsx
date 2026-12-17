@@ -6281,47 +6281,13 @@ export interface SessionBridge {
  * 界面上就是一次"自己刷新"。而刷新按钮本来就在每个 Tab 上（`RefreshIconButton`）。
  *
  * 缓存把"数据"和"要不要重拉"分开：
- *   · 命中且没过期 → **直接显示**，不联网；
- *   · 命中但过了 TTL → 先用旧数据快显，再**静默**核一次服务器；
+ *   · 挂载时命中缓存 → **直接显示**，不联网；
  *   · 服务器 / 账号变了（key 变化）→ 自然未命中 → 重拉；
- *   · 用户点 ↻ 或做了会改数据的动作（发布 / 接受 / 拒绝）→ **强制**重拉（不看 TTL）。
- *
- * TTL 是用户 2026-12 的口径：**10 分钟**。过期后不是定时轮询 —— 只在「打开页面 /
- * 切到该 Tab / 回到窗口」时检查；写回时以「最后一次检查」计时，连不上服务器时也不会
- * 每次 focus 都重试。
+ *   · 用户点 ↻ 或做了会改数据的动作（发布 / 接受 / 拒绝）→ 显式重拉。
  */
-const COMMUNITY_CACHE_TTL_MS = 10 * 60 * 1000
-interface CommunityCacheEntry {
-  value: unknown
-  /** 最后一次**成功写入或发起检查**的时间（ms）。 */
-  at: number
-}
-const COMMUNITY_LIST_CACHE = new Map<string, CommunityCacheEntry>()
+const COMMUNITY_LIST_CACHE = new Map<string, unknown>()
 const communityCacheKey = (server: string, accountId: string | null, kind: string): string =>
   `${server}|${accountId ?? ''}|${kind}`
-
-/** 读缓存并判定新鲜度（不联网）。`at` 距今 >= TTL 即 `stale`。 */
-const readCommunityCache = <T,>(
-  key: string,
-): { value: T; stale: boolean } | undefined => {
-  const hit = COMMUNITY_LIST_CACHE.get(key)
-  if (!hit) return undefined
-  return { value: hit.value as T, stale: Date.now() - hit.at >= COMMUNITY_CACHE_TTL_MS }
-}
-
-/** 写入一份新数据，同时把计时归零。 */
-const writeCommunityCache = (key: string, value: unknown): void => {
-  COMMUNITY_LIST_CACHE.set(key, { value, at: Date.now() })
-}
-
-/**
- * 标记「已经发起过一次检查」：即使这次没拉到（网络抖动），TTL 内也不再反复重试。
- * 数据本身不动 —— 旧值仍然在界面上。
- */
-const touchCommunityCache = (key: string): void => {
-  const hit = COMMUNITY_LIST_CACHE.get(key)
-  if (hit) COMMUNITY_LIST_CACHE.set(key, { ...hit, at: Date.now() })
-}
 
 export function CommunityTab({
   send,
@@ -6887,23 +6853,17 @@ export function CommunityTab({
    * 「已出价」角标，而提案状态只有它知道 —— 不刷新的话角标一刷新页面就丢。
    * 失败**不清空**已有提案（拿不到 ≠ 没发起过）。
    */
-  const loadWorks = React.useCallback(async (
-    direction: HostProjectDirection,
-    options?: { silent?: boolean },
-  ): Promise<void> => {
+  const loadWorks = React.useCallback(async (direction: HostProjectDirection): Promise<void> => {
     const toJoinable = direction === 'SEEK_STUDENT'
     const setLoading = toJoinable ? setJoinableLoading : setWorksLoading
     const setError = toJoinable ? setJoinableError : setWorksError
     const setList = toJoinable ? setJoinable : setWorks
-    const silent = options?.silent === true
-    if (!silent) {
-      setLoading(true)
-      setError(null)
-      setChargeNotice(null)
-      // 换账号 / 重新加载时收起展开态，避免显示上一个账号看到的内容
-      setOpen(null)
-      setDetail(null)
-    }
+    setLoading(true)
+    setError(null)
+    setChargeNotice(null)
+    // 换账号 / 重新加载时收起展开态，避免显示上一个账号看到的内容
+    setOpen(null)
+    setDetail(null)
     // 不传条数：抽样与条数是**服务器**的策略（插件不复制服务端策略）
     /*
      * 两条请求互不依赖（一个是研究网络里的公开工作，一个是"我涉及的提案"），
@@ -6913,19 +6873,11 @@ export function CommunityTab({
       post('work/list', { direction }),
       post('mentor/list', {}),
     ])
-    if (!silent) setLoading(false)
+    setLoading(false)
     if (proposalsRes.ok) {
-      const freshProposals = (proposalsRes.value as { proposals: HostProposal[] }).proposals ?? []
-      setProposals(freshProposals)
-      // 顺带给提案缓存一起换新：否则这次刷新出的新提案会在下次挂载时被旧缓存盖回去
-      writeCommunityCache(
-        communityCacheKey(activeServer, account?.id ?? null, 'proposals'),
-        freshProposals,
-      )
+      setProposals((proposalsRes.value as { proposals: HostProposal[] }).proposals ?? [])
     }
     if (!res.ok) {
-      // 后台核验失败 → 保留已有列表（已有的不藏起来，也不把网络抖动说成"没有"）
-      if (silent) return
       setError(res.error ?? { code: 'unknown', message: t('community.error.readWorkList') })
       setList(null)
       return
@@ -6933,7 +6885,7 @@ export function CommunityTab({
     const items = (res.value as { items: HostWork[] }).items ?? []
     setList(items)
     // 记住这一份（挂载命中就不再联网 —— 见 COMMUNITY_LIST_CACHE）
-    writeCommunityCache(
+    COMMUNITY_LIST_CACHE.set(
       communityCacheKey(activeServer, account?.id ?? null, direction === 'SEEK_STUDENT' ? 'joinable' : 'works'),
       items,
     )
@@ -6947,21 +6899,12 @@ export function CommunityTab({
    * ⚠️ 读失败**不能**显示成"没有指导关系" —— 同 `loadMine` 的纪律。
    * 旧宿主没有这个端点时明说"需重启"。
    */
-  const loadProposals = React.useCallback(async (options?: { silent?: boolean }): Promise<void> => {
-    /*
-     * **这个函数永远是"去服务器拿"**：不查 `COMMUNITY_LIST_CACHE`。
-     * 缓存只在列表挂载/切 Tab/回到窗口的检查里用（TTL 内先用旧数据快显）；
-     * 显式点 ↻ 走的正是这里 —— 必须强制刷新，否则"点刷新还是旧列表"。
-     */
-    const silent = options?.silent === true
-    if (!silent) {
-      setProposalsLoading(true)
-      setProposalsError(null)
-    }
+  const loadProposals = React.useCallback(async (): Promise<void> => {
+    setProposalsLoading(true)
+    setProposalsError(null)
     const res = await post('mentor/list', {})
-    if (!silent) setProposalsLoading(false)
+    setProposalsLoading(false)
     if (!res.ok) {
-      if (silent) return
       setProposals(null)
       setProposalsError(
         res.error?.code === 'unknown-endpoint'
@@ -6972,8 +6915,7 @@ export function CommunityTab({
     }
     const proposals = (res.value as { proposals: HostProposal[] }).proposals ?? []
     setProposals(proposals)
-    setProposalsError(null)
-    writeCommunityCache(communityCacheKey(activeServer, account?.id ?? null, 'proposals'), proposals)
+    COMMUNITY_LIST_CACHE.set(communityCacheKey(activeServer, account?.id ?? null, 'proposals'), proposals)
   }, [post, activeServer, account?.id])
 
   /**
@@ -7790,16 +7732,12 @@ export function CommunityTab({
    *
    * 与登录无关：本机有哪几个研究项目是本地事实，未登录也照样列出来。
    */
-  const loadMine = React.useCallback(async (options?: { silent?: boolean }): Promise<void> => {
-    const silent = options?.silent === true
-    if (!silent) {
-      setMineLoading(true)
-      setMineError(null)
-    }
+  const loadMine = React.useCallback(async (): Promise<void> => {
+    setMineLoading(true)
+    setMineError(null)
     const res = await post('work/mine', {})
-    if (!silent) setMineLoading(false)
+    setMineLoading(false)
     if (!res.ok) {
-      if (silent) return
       // ⚠️ 读失败**不能**显示成"没有研究项目"：那是在用假信息掩盖故障。
       // 旧宿主没有这个端点（unknown-endpoint）时尤其要说出"需重启"。
       setMine(null)
@@ -7816,38 +7754,8 @@ export function CommunityTab({
     }
     setMine(value.items ?? [])
     setMineRegistry(value.registry ?? null)
-    setMineError(null)
-    writeCommunityCache(communityCacheKey(activeServer, account?.id ?? null, 'mine'), value.items ?? [])
+    COMMUNITY_LIST_CACHE.set(communityCacheKey(activeServer, account?.id ?? null, 'mine'), value.items ?? [])
   }, [post, activeServer, account?.id])
-
-  /**
-   * **缓存过期检查**（TTL = 10 分钟）：只在「打开页面 / 切到该 Tab / 回到窗口」时调用。
-   *
-   * - 缓存不存在 / 还没过期 → 什么都不做（不联网）；
-   * - 缓存过期 → 旧数据继续留在界面上，**静默**重拉一次服务器；
-   *   发起检查就先记一次时间（失败也不在 TTL 内反复重试）。
-   *
-   * 显式 ↻ 不经过这里 —— 它直接调加载函数，永远强制去服务器。
-   */
-  const revalidateCommunityList = React.useCallback(
-    (kind: 'mine' | 'works' | 'joinable' | 'proposals'): void => {
-      if (!activeServer) return
-      const key = communityCacheKey(activeServer, account?.id ?? null, kind)
-      const hit = readCommunityCache(key)
-      if (!hit || !hit.stale) return
-      touchCommunityCache(key)
-      if (kind === 'mine') {
-        void loadMine({ silent: true })
-      } else if (kind === 'works') {
-        if (account) void loadWorks('SEEK_MENTOR', { silent: true })
-      } else if (kind === 'joinable') {
-        if (account) void loadWorks('SEEK_STUDENT', { silent: true })
-      } else if (configured && account) {
-        void loadProposals({ silent: true })
-      }
-    },
-    [activeServer, account?.id, configured, loadMine, loadWorks, loadProposals],
-  )
 
   /**
    * **换服务器 → 以服务器为准的数据全部重读**（2026-09 用户报的问题）。
@@ -7861,19 +7769,18 @@ export function CommunityTab({
   React.useEffect(() => {
     if (!activeServer) return
     /*
-     * 命中缓存 → 先直接用（快显）。**10 分钟内不联网**；过期了才静默核一次。
-     * 未命中（首次进入 / 换了服务器或账号）→ 正常拉一次。
+     * 命中缓存 → 直接显示，**不联网**（用户要求：不要自动刷新，用 ↻ 按钮）。
+     * 未命中（首次进入 / 换了服务器或账号）→ 才拉一次。
      */
     const key = communityCacheKey(activeServer, account?.id ?? null, 'mine')
-    const hit = readCommunityCache<HostLocalWork[]>(key)
-    if (hit) {
-      setMine(hit.value)
-      if (hit.stale) revalidateCommunityList('mine')
+    const hit = COMMUNITY_LIST_CACHE.get(key)
+    if (hit !== undefined) {
+      setMine(hit as HostLocalWork[])
       return
     }
     // 【我的】不依赖登录（本机项目 + 服务器给的"已在网络中"），所以不按 configured 拦
     void loadMine()
-  }, [activeServer, account?.id, loadMine, revalidateCommunityList])
+  }, [activeServer, account?.id, loadMine])
 
   /**
    * 【指导中】：服务器上的指导提案。
@@ -7888,14 +7795,13 @@ export function CommunityTab({
       return
     }
     const key = communityCacheKey(activeServer, account?.id ?? null, 'proposals')
-    const hit = readCommunityCache<HostProposal[]>(key)
-    if (hit) {
-      setProposals(hit.value)
-      if (hit.stale) revalidateCommunityList('proposals')
+    const hit = COMMUNITY_LIST_CACHE.get(key)
+    if (hit !== undefined) {
+      setProposals(hit as HostProposal[])
       return
     }
     void loadProposals()
-  }, [activeServer, account?.id, configured, loadProposals, revalidateCommunityList])
+  }, [activeServer, account?.id, configured, loadProposals])
 
   /**
    * 点【寻找指导】/【寻找学生】/【更新…】：**先取上传计划**，再决定是直接更新还是弹对话框。
@@ -8135,6 +8041,21 @@ export function CommunityTab({
       ...(value.missing && value.missing.length ? { missing: value.missing } : {}),
     })
     setDialog(null)
+    /*
+     * 发布成功后**清掉【指导中】列表的旧缓存**。
+     *
+     * 【指导中】的提案列表只在挂载时读缓存；学生响应发生在服务器上，本机不会因为
+     * 任何状态变化而重拉。之前它在发布前/发布过程中读到的旧快照会一直留着，于是
+     * 学生响应之后 DSH 的【指导中】还是旧列表、没有【接受】按钮（2026-12 用户实测，
+     * Codex 端正常）。
+     *
+     * 只**删除**缓存、不在这里立刻重拉：立刻重拉会把「发布那一刻」的列表又缓存回去，
+     * 学生稍后的响应仍然会被它挡住。下一次打开页面 / 挂载列表时缓存未命中，
+     * 会重新向服务器要最新的一份。
+     */
+    COMMUNITY_LIST_CACHE.delete(
+      communityCacheKey(activeServer, account?.id ?? null, 'proposals'),
+    )
     await loadMine()
   }
 
@@ -8155,51 +8076,16 @@ export function CommunityTab({
       setDetail(null)
       return
     }
-    // 命中缓存 → 两个列表都先直接显示（快显）；TTL 内不联网，过期才静默核一次。
-    // 未命中 → 正常拉一次（↻ 按钮始终在 Tab 上，且永远强制去服务器）
+    // 命中缓存 → 两个列表都直接显示；未命中才联网（↻ 按钮始终在 Tab 上）
     const keyMentor = communityCacheKey(activeServer, account.id, 'works')
     const keyJoin = communityCacheKey(activeServer, account.id, 'joinable')
-    const hitMentor = readCommunityCache<HostWork[]>(keyMentor)
-    const hitJoin = readCommunityCache<HostWork[]>(keyJoin)
-    if (hitMentor) {
-      setWorks(hitMentor.value)
-      if (hitMentor.stale) revalidateCommunityList('works')
-    } else {
-      void loadWorks('SEEK_MENTOR')
-    }
-    if (hitJoin) {
-      setJoinable(hitJoin.value)
-      if (hitJoin.stale) revalidateCommunityList('joinable')
-    } else {
-      void loadWorks('SEEK_STUDENT')
-    }
-  }, [account?.id, activeServer, loadWorks, revalidateCommunityList])
-
-  /**
-   * **回到页面时按 TTL 检查一次**（focus / visibilitychange）：
-   * 只有「当前这个 Tab 的缓存已超过 10 分钟」才会发请求，10 分钟内不动。
-   * 不做定时器轮询 —— 用户不操作就不会有请求。
-   */
-  React.useEffect(() => {
-    const kindOfTab: 'mine' | 'works' | 'joinable' | 'proposals' =
-      workTab === 'mentor'
-        ? 'works'
-        : workTab === 'joinable'
-          ? 'joinable'
-          : workTab === 'mentorship'
-            ? 'proposals'
-            : 'mine'
-    const check = (): void => {
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      revalidateCommunityList(kindOfTab)
-    }
-    window.addEventListener('focus', check)
-    document.addEventListener('visibilitychange', check)
-    return () => {
-      window.removeEventListener('focus', check)
-      document.removeEventListener('visibilitychange', check)
-    }
-  }, [workTab, revalidateCommunityList])
+    const hitMentor = COMMUNITY_LIST_CACHE.get(keyMentor)
+    const hitJoin = COMMUNITY_LIST_CACHE.get(keyJoin)
+    if (hitMentor !== undefined) setWorks(hitMentor as HostWork[])
+    if (hitJoin !== undefined) setJoinable(hitJoin as HostWork[])
+    if (hitMentor === undefined) void loadWorks('SEEK_MENTOR')
+    if (hitJoin === undefined) void loadWorks('SEEK_STUDENT')
+  }, [account?.id, activeServer, loadWorks])
 
   /** 展开 / 收起一项研究工作的摘要（免费）。 */
   const toggleSummary = async (w: HostWork): Promise<void> => {
@@ -9729,47 +9615,19 @@ export function CommunityTab({
             （`trackItems` 是 `proposals` 的 1:1 映射，`mine`/`works`/`joinable` 直接渲染）。
             未读到 → `null` → 不显示数字（不是 `(0)`）。
           */}
-          <MiniTab
-            active={workTab === 'mine'}
-            count={mine?.length ?? null}
-            onClick={() => {
-              setWorkTab('mine')
-              revalidateCommunityList('mine')
-            }}
-          >
+          <MiniTab active={workTab === 'mine'} count={mine?.length ?? null} onClick={() => setWorkTab('mine')}>
             {t('community.tab.mine')}
           </MiniTab>
           {canMentor ? (
-            <MiniTab
-              active={workTab === 'mentor'}
-              count={works?.length ?? null}
-              onClick={() => {
-                setWorkTab('mentor')
-                revalidateCommunityList('works')
-              }}
-            >
+            <MiniTab active={workTab === 'mentor'} count={works?.length ?? null} onClick={() => setWorkTab('mentor')}>
               {t('community.tab.mentor')}
             </MiniTab>
           ) : null}
-          <MiniTab
-            active={workTab === 'joinable'}
-            count={joinable?.length ?? null}
-            onClick={() => {
-              setWorkTab('joinable')
-              revalidateCommunityList('joinable')
-            }}
-          >
+          <MiniTab active={workTab === 'joinable'} count={joinable?.length ?? null} onClick={() => setWorkTab('joinable')}>
             {t('community.tab.joinable')}
           </MiniTab>
           {/* 「指导中」= 我发起的 + 我收到的指导提案（发起 / 接受 / 拒绝都在这里） */}
-          <MiniTab
-            active={workTab === 'mentorship'}
-            count={proposals?.length ?? null}
-            onClick={() => {
-              setWorkTab('mentorship')
-              revalidateCommunityList('proposals')
-            }}
-          >
+          <MiniTab active={workTab === 'mentorship'} count={proposals?.length ?? null} onClick={() => setWorkTab('mentorship')}>
             {t('community.tab.mentorship')}
           </MiniTab>
           <span style={{ flex: '1 1 auto' }} />

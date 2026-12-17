@@ -14,9 +14,21 @@
  *
  * | 视角 | 说谁 | 已交付 | 未交付 |
  * |---|---|---|---|
- * | **导师**（两个方向一致） | **我** | `iGuided`「我已指导」 | `iToGuide`「待我指导」 |
+ * | **导师 · 方向 A** | **我** | `iGuided`「我已指导」 | `iToGuide`「待我指导」 |
+ * | **导师 · 方向 B** | 我（指导）/ 学生（进展） | 我传过 → `iGuided`「我已指导」 | 双方都没传 → `awaitingStudent`「等待学生交付」 |
  * | 学生 · 方向 A（我是 owner） | 对方（导师） | `mentorGuided` | `awaitingMentor` |
  * | 学生 · 方向 B（我是非 owner） | 我 | `iDelivered`「我已交付」 | `iToDeliver` |
+ *
+ * 方向 B 的导师**一开始什么都不能指导**：立约时双方都没传新东西（选题在提案之前就
+ * 已经发布过）。这时说「待我指导」会让导师以为该自己先动手，实际应等学生先交付
+ * 研究进展 —— 所以多一档 `awaitingStudent`。三档顺序：
+ *
+ *   ① 立约后我上传过 → `iGuided`「我已指导」（用户 2026-11 口径：上传了就是我已指导）；
+ *   ② 我没上传过、且学生一份都没交（`reviewFiles === 0`）→ `awaitingStudent`「等待学生交付」；
+ *   ③ 学生交过了、我还没上传 → `iToGuide`「待我指导」。
+ *
+ * `reviewFiles` 为 `null`（服务器说不可知）/ `undefined`（旧服务器）时**不当作 0**：
+ * 不知道学生交没交，就退回 `iToGuide`，不替服务器断言"学生还没交"。
  *
  * **导师在方向 B 里是 owner**，他的上传落在 owner 侧 —— `reviewFiles` 数的是非 owner 侧
  * （学生那一份），拿它判"导师指导过没有"永远为假。所以导师的"已指导"按方向分两个判据：
@@ -82,9 +94,15 @@ export function acceptedProgressKey(
 
   // ① 导师视角：两个方向都说"我"，判据按方向换（见文件头）
   if (viewer.myRole === 'mentor') {
-    const guided =
-      proposal.direction === 'SEEK_MENTOR' ? nonOwnerDelivered : mentorUploadedAfterProposal(proposal)
-    return prefix + (guided ? 'iGuided' : 'iToGuide')
+    if (proposal.direction === 'SEEK_MENTOR') {
+      return prefix + (nonOwnerDelivered ? 'iGuided' : 'iToGuide')
+    }
+    // 方向 B（导师 = owner）：先看"我指导过没有"（用户 2026-11 口径：上传了就是我已指导）
+    if (mentorUploadedAfterProposal(proposal)) return prefix + 'iGuided'
+    // 刚建立关系、双方都没传：学生还没交付，轮不到导师指导
+    if (proposal.reviewFiles === 0) return prefix + 'awaitingStudent'
+    // 学生交过了（>0）或交没交不可知（null/undefined）→ 该我指导
+    return prefix + 'iToGuide'
   }
 
   // ② 学生视角
