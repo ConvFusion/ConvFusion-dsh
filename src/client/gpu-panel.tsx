@@ -32,6 +32,7 @@
 import React from 'react'
 import { copyText } from './clipboard.js'
 import type { GpuWorkspaceSummary } from './gpu-host-types.js'
+import { clearGpuHostsCache, readGpuHostsCache, writeGpuHostsCache } from './gpu-hosts-cache.js'
 import type { Translate } from './i18n/index.js'
 import type { SettingsSend } from './settings.js'
 import { GpuUsagePanel } from './gpu-usage-panel.js'
@@ -77,11 +78,6 @@ export interface GpuHostsPanelProps {
   onUsePrompt?: ((text: string) => void) | undefined
   /** 输入框是否为空（非空时不覆盖用户正在写的内容）。 */
   draftEmpty?: boolean | undefined
-  /**
-   * 外框已经写了标题时（右上角浮层 / 设置页 Tab）传 true：只留刷新按钮，
-   * 不在同一个面板里重复两遍「GPU 主机」。
-   */
-  hideTitle?: boolean | undefined
   /** 复制实现（测试注入；缺省 = `./clipboard.js`）。 */
   copyToClipboard?: ((text: string) => Promise<boolean>) | undefined
 }
@@ -91,10 +87,15 @@ export function GpuHostsPanel({
   t,
   onUsePrompt,
   draftEmpty = true,
-  hideTitle = false,
   copyToClipboard = copyText,
 }: GpuHostsPanelProps): React.JSX.Element {
-  const [state, setState] = React.useState<HostsState>({ status: 'loading' })
+  // 有本地缓存就直接显示（不联网）；没有缓存才在挂载时请求服务器。
+  const [state, setState] = React.useState<HostsState>(() => {
+    const cached = readGpuHostsCache()
+    return cached ? { status: 'ready', hosts: cached } : { status: 'loading' }
+  })
+  /** 首帧来自缓存 → 挂载时不请求服务器（用户点刷新才请求）。 */
+  const servedFromCache = React.useRef(state.status === 'ready')
   const [revision, setRevision] = React.useState(0)
   const [actionHost, setActionHost] = React.useState<string | null>(null)
   const [actionError, setActionError] = React.useState('')
@@ -111,6 +112,7 @@ export function GpuHostsPanel({
   }, [copyFeedback])
 
   React.useEffect(() => {
+    if (revision === 0 && servedFromCache.current) return undefined
     const controller = new AbortController()
     void send('gpu/workspaces', {}, controller.signal)
       .then((result) => {
@@ -118,22 +120,26 @@ export function GpuHostsPanel({
         if (result.ok) {
           // 宿主的返回必须是列表：形状不对按失败处理，不把"读不到"画成"没有主机"
           const value = result.value
-          setState(
-            Array.isArray(value)
-              ? { status: 'ready', hosts: value as GpuWorkspaceSummary[] }
-              : { status: 'error' },
-          )
+          if (Array.isArray(value)) {
+            const hosts = value as GpuWorkspaceSummary[]
+            writeGpuHostsCache(hosts)
+            setState({ status: 'ready', hosts })
+          } else {
+            clearGpuHostsCache()
+            setState({ status: 'error' })
+          }
           return
         }
         const code = result.error?.code
-        setState({
-          status:
-            code === 'not-configured' || code === 'invalid-key'
-              ? 'signed-out'
-              : code === 'gpu-hosts-unavailable' || code === 'unknown-endpoint'
-                ? 'unsupported'
-                : 'error',
-        })
+        const status =
+          code === 'not-configured' || code === 'invalid-key'
+            ? 'signed-out'
+            : code === 'gpu-hosts-unavailable' || code === 'unknown-endpoint'
+              ? 'unsupported'
+              : 'error'
+        // 账号状态变了（未登录 / 旧服务器）就丢掉旧列表；网络错误保留缓存，下次打开还能先看到。
+        if (status !== 'error') clearGpuHostsCache()
+        setState({ status })
       })
       .catch(() => {
         if (!controller.signal.aborted) setState({ status: 'error' })
@@ -211,29 +217,30 @@ export function GpuHostsPanel({
       : t(`gpu.${state.status}`)
 
   return (
-    <section data-convfusion-gpu-panel="1" style={S.card}>
-      <div style={S.header}>
-        {hideTitle ? <span /> : <h2 style={S.title}>{t('gpu.title')}</h2>}
-        <button
-          type="button"
-          style={{ ...S.button, opacity: loading || actionHost ? 0.55 : 1 }}
-          disabled={loading || Boolean(actionHost)}
-          onClick={refresh}
-        >
-          {t('gpu.refresh')}
-        </button>
-      </div>
-      <p style={S.status} role="status">
-        {status}
-      </p>
-      {actionError ? (
-        <p style={{ ...S.status, color: 'var(--dsw-alias-label-danger, #b3261e)' }} role="alert">
-          {actionError}
+    <section data-convfusion-gpu-panel="1" style={S.section}>
+      <div data-convfusion-gpu-card="mine" style={S.card}>
+        <div style={S.header}>
+          <h2 style={S.title}>{t('gpu.mine.title')}</h2>
+          <button
+            type="button"
+            style={{ ...S.button, opacity: loading || actionHost ? 0.55 : 1 }}
+            disabled={loading || Boolean(actionHost)}
+            onClick={refresh}
+          >
+            {t('gpu.refresh')}
+          </button>
+        </div>
+        <p style={S.status} role="status">
+          {status}
         </p>
-      ) : null}
+        {actionError ? (
+          <p style={{ ...S.status, color: 'var(--dsw-alias-label-danger, #b3261e)' }} role="alert">
+            {actionError}
+          </p>
+        ) : null}
 
-      {state.status === 'ready' && state.hosts.length > 0 ? (
-        <ul style={S.list} role="list">
+        {state.status === 'ready' && state.hosts.length > 0 ? (
+          <ul style={S.list} role="list">
           {state.hosts.map((host) => {
             const ready = networkReady(host)
             const missingKey = host.workspaceStatus === 'ready' && !host.localIdentity
@@ -486,8 +493,33 @@ export function GpuHostsPanel({
               </li>
             )
           })}
-        </ul>
-      ) : null}
+          </ul>
+        ) : null}
+      </div>
+
+      {/* 推荐云主机：先留位，等服务器能力上线后再接数据 */}
+      <div data-convfusion-gpu-card="cloud" style={S.card}>
+        <div style={S.header}>
+          <h2 style={S.title}>{t('gpu.cloud.title')}</h2>
+          <span style={S.soon}>{t('gpu.cloud.soon')}</span>
+        </div>
+        <div style={S.cloudPreview} aria-hidden="true">
+          <div style={S.cloudIcon}>
+            <CloudGpuIcon />
+          </div>
+          <div style={S.cloudInfo}>
+            <div style={S.cloudTitleRow}>
+              <span style={S.cloudProvider}>{t('gpu.cloud.provider')}</span>
+              <span style={S.cloudPrice}>{t('gpu.cloud.price')}</span>
+            </div>
+            <span style={S.cloudChips}>
+              <span style={S.chip}>{t('gpu.cloud.gpu')}</span>
+              <span style={S.chip}>{t('gpu.cloud.cpu')}</span>
+              <span style={S.chip}>{t('gpu.cloud.memory')}</span>
+            </span>
+          </div>
+        </div>
+      </div>
     </section>
   )
 }
@@ -509,8 +541,83 @@ function toneStyle(tone: Tone): { color: string; borderColor: string } {
   return { color, borderColor: color }
 }
 
+/** 推荐云主机的占位图标（云 + GPU 线条；跟随次要文字色）。 */
+function CloudGpuIcon(): React.JSX.Element {
+  return (
+    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M7.2 18.2h9.6a3.6 3.6 0 0 0 .6-7.15 5.4 5.4 0 0 0-10.3-1.2A4.05 4.05 0 0 0 7.2 18.2Z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      <rect x="9" y="11.4" width="6" height="4.4" rx="1" stroke="currentColor" strokeWidth="1.2" />
+      <circle cx="10.7" cy="13.6" r="0.8" fill="currentColor" opacity="0.65" />
+      <circle cx="13.3" cy="13.6" r="0.8" fill="currentColor" opacity="0.65" />
+    </svg>
+  )
+}
+
 const S = {
-  card: { display: 'flex', flexDirection: 'column' as const, gap: '10px' },
+  section: { display: 'flex', flexDirection: 'column' as const, gap: '12px' },
+  card: {
+    display: 'flex',
+    flexDirection: 'column' as const,
+    gap: '10px',
+    border: '1px solid var(--dsw-alias-border-l2, #e4e7ec)',
+    borderRadius: '12px',
+    padding: '14px 16px',
+    background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+  },
+  cloudPreview: {
+    display: 'flex',
+    alignItems: 'center',
+    gap: '12px',
+    padding: '12px 14px',
+    border: '1px solid var(--dsw-alias-border-l2, #e4e7ec)',
+    borderRadius: '10px',
+    background: 'var(--dsw-alias-bg-layer-1, #ffffff)',
+  },
+  cloudIcon: {
+    flex: '0 0 auto',
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '40px',
+    height: '40px',
+    borderRadius: '10px',
+    background: 'var(--dsw-alias-bg-layer-2, #f6f7f9)',
+    color: 'var(--dsw-alias-brand, #2563eb)',
+  },
+  cloudInfo: { display: 'flex', flexDirection: 'column' as const, gap: '7px', flex: '1 1 auto', minWidth: 0 },
+  cloudTitleRow: {
+    display: 'flex',
+    alignItems: 'baseline',
+    justifyContent: 'space-between',
+    gap: '10px',
+    flexWrap: 'wrap' as const,
+  },
+  cloudProvider: { fontSize: '13px', fontWeight: 600 as const },
+  cloudPrice: { fontSize: '12px', color: 'var(--dsw-alias-brand, #2563eb)', whiteSpace: 'nowrap' as const },
+  cloudChips: { display: 'flex', gap: '6px', flexWrap: 'wrap' as const },
+  chip: {
+    fontSize: '11px',
+    lineHeight: '18px',
+    padding: '0 8px',
+    borderRadius: '999px',
+    background: 'var(--dsw-alias-bg-layer-2, #f6f7f9)',
+    border: '1px solid var(--dsw-alias-border-l1, #f0f0f0)',
+    color: 'var(--dsw-alias-label-secondary, #5b6270)',
+  },
+  soon: {
+    fontSize: '11px',
+    lineHeight: '18px',
+    padding: '0 8px',
+    borderRadius: '999px',
+    border: '1px solid var(--dsw-alias-border-l2, #e4e7ec)',
+    color: 'var(--dsw-alias-label-secondary, #5b6270)',
+  },
   header: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' },
   title: { margin: 0, fontSize: '15px', fontWeight: 600 as const },
   status: { margin: 0, fontSize: '13px', color: 'var(--dsw-alias-label-secondary, #5b6270)' },

@@ -45,12 +45,7 @@ export interface GpuHostsPanelProps {
     onUsePrompt?: ((text: string) => void) | undefined;
     /** 输入框是否为空（非空时不覆盖用户正在写的内容）。 */
     draftEmpty?: boolean | undefined;
-    /**
-     * 外框已经写了标题时（右上角浮层 / 设置页 Tab）传 true：只留刷新按钮，
-     * 不在同一个面板里重复两遍「GPU 主机」。
-     */
-    hideTitle?: boolean | undefined;
     /** 复制实现（测试注入；缺省 = `./clipboard.js`）。 */
     copyToClipboard?: ((text: string) => Promise<boolean>) | undefined;
 }
-export declare function GpuHostsPanel({ send, t, onUsePrompt, draftEmpty, hideTitle, copyToClipboard, }: GpuHostsPanelProps): React.JSX.Element;
+export declare function GpuHostsPanel({ send, t, onUsePrompt, draftEmpty, copyToClipboard, }: GpuHostsPanelProps): React.JSX.Element;

@@ -42,6 +42,7 @@
 import { enterModal, exitModal, isOtherModalOpen } from './modal-state.js'
 import { ModalBoundary } from './modal-boundary.js'
 import { copyText } from './clipboard.js'
+import { clearGpuHostsCache } from './gpu-hosts-cache.js'
 import { GpuHostsPanel } from './gpu-panel.js'
 import React from 'react'
 import { ConvFusionMark } from './icon.js'
@@ -1415,7 +1416,7 @@ export function ConvFusionProjectSettings({
       {tab === 'gpu' ? (
         <div style={S.card}>
           <div style={S.cardBody}>
-            <GpuHostsPanel send={send} t={t} hideTitle />
+            <GpuHostsPanel send={send} t={t} />
           </div>
         </div>
       ) : null}
@@ -8287,7 +8288,11 @@ export function CommunityTab({
     setBusy(false)
     // 明文不留在界面状态里 —— 无论成功失败都清掉（失败时用户重新粘贴）
     setApiKey('')
-    if (next) setInvite({ code: '', email: '', displayName: '' })
+    if (next) {
+      // 换了账号：丢下表里可能残留的上一账号 GPU 主机列表
+      clearGpuHostsCache()
+      setInvite({ code: '', email: '', displayName: '' })
+    }
   }
 
   const register = async (): Promise<void> => {
@@ -8300,7 +8305,10 @@ export function CommunityTab({
       ...(serverUrl ? { serverUrl } : {}),
     })
     setBusy(false)
-    if (next) setInvite({ code: '', email: '', displayName: '' })
+    if (next) {
+      clearGpuHostsCache()
+      setInvite({ code: '', email: '', displayName: '' })
+    }
   }
 
   /** 退出登录的确认框（点 ⏏ 只开框，**不**直接登出）。 */
@@ -8309,6 +8317,8 @@ export function CommunityTab({
   const logout = async (): Promise<void> => {
     setBusy(true)
     await call('account/logout', {})
+    // 登出后不再把本机缓存里的主机列表露给下一个登录者
+    clearGpuHostsCache()
     setBusy(false)
     setIntents({})
   }

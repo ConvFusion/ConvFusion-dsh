@@ -1520,7 +1520,17 @@ console.log('\n[7] 静态边界：客户端不引入禁用依赖、无凭据字�
   for (const banned of ['cloudMode', 'methodTemplates', 'myTemplates', 'authToken']) {
     assert(!all.includes(banned), `不出现 v1 遗留配置字段：${banned}`)
   }
-  assert(!/localStorage/.test(all), '客户端不用 localStorage（凭据不进浏览器）')
+  // v0.8.4：GPU 主机列表有本地缓存（用户要求：有缓存直接显示，主动刷新才请求服务器）。
+  // 只允许缓存模块用 localStorage，而且它只能存主机摘要 —— 凭据仍然不进浏览器。
+  const cacheFile = 'gpu-hosts-cache.ts'
+  const allWithoutGpuCache = files
+    .filter((f) => f !== cacheFile)
+    .map((f) => readFileSync(join(dir, f), 'utf8'))
+    .join('\n')
+  assert(!/localStorage/.test(allWithoutGpuCache), '除 GPU 主机缓存模块外，客户端不用 localStorage')
+  const gpuCacheSrc = readFileSync(join(dir, cacheFile), 'utf8')
+  assert(/localStorage/.test(gpuCacheSrc), 'GPU 主机缓存模块用 localStorage')
+  assert(!/apiKey|api_key|authToken|privateKey|PRIVATE KEY/i.test(gpuCacheSrc), 'GPU 主机缓存只存摘要，不存凭据')
   assert(/fetch\(/.test(all), '客户端用同源 fetch 调自己的路由')
   assert(!/https?:\/\/(?!127\.0\.0\.1|localhost)/.test(all), '不硬编码外部地址（只同源）')
 

@@ -616,6 +616,7 @@ console.log('\n[8] 客户端：tab 注册与静态边界')
 {
   const bundle = readFileSync(join(PKG, 'lib', 'client.js'), 'utf8')
   const panelSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-panel.tsx'), 'utf8')
+  const cacheSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-hosts-cache.ts'), 'utf8')
   const usageSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-usage-panel.tsx'), 'utf8')
   const viewSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-view.tsx'), 'utf8')
   const buttonSrc = readFileSync(join(PKG, 'src', 'client', 'gpu-button.tsx'), 'utf8')
@@ -627,8 +628,29 @@ console.log('\n[8] 客户端：tab 注册与静态边界')
   assert(bundle.includes('data-convfusion-gpu-panel'), '面板带自己的标记属性（离线可断言）')
   assert(/GPU_VIEW_ORDER = 21/.test(tabSrc), 'GPU tab order = 21（研究进展 19 → 科V社区 20 → GPU 21）')
   assert(/label: \(\) => t\('gpu\.name'\)/.test(tabSrc), 'tab 文案走 i18n（gpu.name）')
-  assert(!/fetch\(|XMLHttpRequest|localStorage|sessionStorage/.test(panelSrc), '面板不自己发网络请求 / 不缓存凭据')
+  assert(!/fetch\(|XMLHttpRequest|sessionStorage/.test(panelSrc), '面板不自己发网络请求 / 不存会话')
   assert(!/https?:\/\//.test(panelSrc), '面板不写死服务器地址（全部经宿主 gpu/*）')
+  assert(
+    /import \{[^}]*readGpuHostsCache[^}]*\} from '\.\/gpu-hosts-cache\.js'/.test(panelSrc) &&
+      /gpu-hosts-cache\.js/.test(panelSrc),
+    '面板的主机列表走本地缓存模块',
+  )
+  assert(
+    /globalThis\.localStorage/.test(cacheSrc) && /removeItem/.test(cacheSrc),
+    '缓存模块用 localStorage（只存主机摘要，不存凭据）',
+  )
+  assert(
+    !/apiKey|api_key|authToken|privateKey|PRIVATE KEY/i.test(cacheSrc),
+    '缓存模块不碰任何凭据字段',
+  )
+  assert(
+    /if \(revision === 0 && servedFromCache\.current\)/.test(panelSrc),
+    '命中缓存时挂载不请求服务器（只有刷新 / 操作后才请求）',
+  )
+  assert(
+    /data-convfusion-gpu-card="mine"/.test(panelSrc) && /data-convfusion-gpu-card="cloud"/.test(panelSrc),
+    '面板是两张卡片：我的主机 + 推荐云主机',
+  )
   assert(
     !/import \{[^}]*fetchSettingsSend/.test(panelSrc) && /import type \{ SettingsSend \}/.test(panelSrc),
     '面板不 value-import 设置页（避免 settings ↔ gpu-panel 循环依赖）',
@@ -643,7 +665,7 @@ console.log('\n[8] 客户端：tab 注册与静态边界')
   // 设置页：第 3 个 Tab（系统设置之前）
   const tabIndex = (name) => settingsSrc.indexOf(`setTab('${name}')`)
   assert(tabIndex('community') < tabIndex('gpu') && tabIndex('gpu') < tabIndex('retrieval'), '设置页 Tab 顺序：科V社区 → GPU 主机 → 系统设置')
-  assert(/tab === 'gpu'/.test(settingsSrc) && /<GpuHostsPanel send=\{send\} t=\{t\} hideTitle \/>/.test(settingsSrc), '设置页第 3 个 Tab 渲染同一份面板')
+  assert(/tab === 'gpu'/.test(settingsSrc) && /<GpuHostsPanel send=\{send\} t=\{t\} \/>/.test(settingsSrc), '设置页第 3 个 Tab 渲染同一份面板')
 
   const zh = (await import(join(PKG, 'src', 'client', 'i18n', 'zh.ts'))).zh
   const en = (await import(join(PKG, 'src', 'client', 'i18n', 'en.ts'))).en
@@ -663,6 +685,9 @@ console.log('\n[8] 客户端：tab 注册与静态边界')
     assert(key in zh && key in en, `${key} 有中英翻译`)
   }
   assertEq(zh['gpu.name'], 'GPU 主机', 'tab 中文名 = GPU 主机')
+  assertEq(zh['gpu.mine.title'], '我的主机', '第一张卡片 = 我的主机')
+  assertEq(zh['gpu.cloud.title'], '推荐云主机', '第二张卡片 = 推荐云主机')
+  assertEq(zh['gpu.cloud.soon'], '即将推出', '推荐云主机占位 = 即将推出')
 }
 
 /* ════════════════════════════════════════════════════════════════════════ */

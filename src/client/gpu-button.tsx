@@ -183,7 +183,7 @@ export function ConvFusionGpuButton({ t }: ButtonProps): React.JSX.Element {
           </div>
 
           <div style={{ padding: '12px 14px 14px', overflowY: 'auto', flex: '1 1 auto' }}>
-            <GpuHostsPanel send={fetchSettingsSend} t={t} hideTitle />
+            <GpuHostsPanel send={fetchSettingsSend} t={t} />
           </div>
         </div>
       ) : null}

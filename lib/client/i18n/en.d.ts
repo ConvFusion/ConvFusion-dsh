@@ -2,6 +2,14 @@
 export declare const en: {
     readonly 'gpu.name': "GPU hosts";
     readonly 'gpu.title': "GPU hosts";
+    readonly 'gpu.mine.title': "My hosts";
+    readonly 'gpu.cloud.title': "Recommended cloud hosts";
+    readonly 'gpu.cloud.soon': "Coming soon";
+    readonly 'gpu.cloud.provider': "XXX Cloud";
+    readonly 'gpu.cloud.price': "??? CNY / hour";
+    readonly 'gpu.cloud.gpu': "GPU: A100 80GB × 8";
+    readonly 'gpu.cloud.cpu': "CPU: 96 vCPU";
+    readonly 'gpu.cloud.memory': "RAM: 1 TB";
     readonly 'gpu.button.title': "GPU hosts";
     readonly 'gpu.action.close': "Close";
     readonly 'gpu.refresh': "Refresh";

@@ -2,6 +2,14 @@
 export declare const zh: {
     'gpu.name': string;
     'gpu.title': string;
+    'gpu.mine.title': string;
+    'gpu.cloud.title': string;
+    'gpu.cloud.soon': string;
+    'gpu.cloud.provider': string;
+    'gpu.cloud.price': string;
+    'gpu.cloud.gpu': string;
+    'gpu.cloud.cpu': string;
+    'gpu.cloud.memory': string;
     'gpu.button.title': string;
     'gpu.action.close': string;
     'gpu.refresh': string;

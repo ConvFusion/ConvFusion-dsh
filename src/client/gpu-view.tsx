@@ -55,7 +55,6 @@ export function GpuHostsView({ t, inputActions, useInput }: ViewProps): React.JS
         <GpuHostsPanel
           send={fetchSettingsSend}
           t={t}
-          hideTitle
           draftEmpty={draftEmpty}
           {...(inputActions ? { onUsePrompt: (text: string) => inputActions.setDraft(text) } : {})}
         />
